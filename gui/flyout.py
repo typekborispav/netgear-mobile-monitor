@@ -357,6 +357,11 @@ class Flyout(QWidget):
         elif not glass:
             # Systémový akryl: jen jemný tint pro čitelnost nad pestrou tapetou.
             p.fillPath(path, QColor(32, 32, 32, 40) if dark else QColor(243, 243, 243, 40))
+        else:
+            # Sklo: pozadí kreslí DWM. Pixely s nulovou krytostí ale Windows u
+            # průhledného okna propouští – klik mezi kartami by dostalo okno pod
+            # panelem. Neviditelná vrstva (1/255) klik zachytí.
+            p.fillPath(path, QColor(0, 0, 0, 1))
         # Spodní lišta – o odstín tmavší vrstva jako u systémových flyoutů.
         fr = QRectF(self.footer.geometry())
         if not self._acrylic:

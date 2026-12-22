@@ -71,7 +71,7 @@ Databáze gsmweb.cz **podle sítě**: `https://gsmweb.cz/android/combined/<MCC><
 - `gui/icons.py` – ikona do lišty monochromní dle motivu **hlavního panelu** (`SystemUsesLightTheme`), odznak „R" = roaming, červený křížek = offline; barevná ikona aplikace.
 - `i18n.py` – všechny texty GUI přes `t(key)` (cs/en); změna jazyka = `Controller._rebuild()` (přestaví okna, flyout, menu). CLI zůstává česky.
 
-**Známé quirky:** `SpinBox` z Fluent Widgets 1.11.3 je s PySide6 6.12 vykreslený prázdný (vnitřní lineEdit má šířku 1 px) → interval je `ComboBox` (`pages.interval_box`). Okno z procesu na pozadí Windows nepustí do popředí (foreground lock) – z kliku na ikonu to funguje.
+**Známé quirky:** `SpinBox` z Fluent Widgets 1.11.3 je s PySide6 6.12 vykreslený prázdný (vnitřní lineEdit má šířku 1 px) → interval je `ComboBox` (`pages.interval_box`). Okno z procesu na pozadí Windows nepustí do popředí (foreground lock) – z kliku na ikonu to funguje. Flyout má `WA_TranslucentBackground`: pixely s krytím 0 Windows propouští (klik dostane okno pod panelem), proto `Flyout.paintEvent` ve stylech `high`/`max` kreslí pod celý panel vrstvu s krytím 1/255.
 
 ### Dashboard (`dashboard.py`), test rychlosti (`speedtest.py`)
 Dashboard: ANSI překreslování, `parse_ca` (carrier aggregation z `wwan.lteBandInfo`), `band_region`, `_uptime`; klávesa `s` = speedtest v daemon vlákně; klávesy cross-platform (`msvcrt`/`termios`). Speedtest je **ruční** (Cloudflare `__down`/`__up`, ~75 MB), `measure()` má vlastní Session; CLI guard `_home_ok()` odmítne v roamingu. GUI guard na roaming řeší Controller.
