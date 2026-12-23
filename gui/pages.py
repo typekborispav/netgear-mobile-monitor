@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (QGridLayout, QHBoxLayout, QTableWidgetItem,
                                QVBoxLayout, QWidget)
 from qfluentwidgets import (BodyLabel, CaptionLabel, ComboBox,
                             FluentIcon as FIF, HyperlinkCard, IconWidget,
-                            IndeterminateProgressRing, LineEdit, PasswordLineEdit,
+                            IndeterminateProgressRing, LineEdit, MessageBox, PasswordLineEdit,
                             PrimaryPushButton, PrimaryPushSettingCard, ProgressBar,
                             PushButton, PushSettingCard, ScrollArea, SettingCard,
                             SettingCardGroup, SimpleCardWidget,
@@ -16,6 +16,7 @@ from qfluentwidgets import (BodyLabel, CaptionLabel, ComboBox,
 import config
 import device
 import i18n
+import sms
 from gui import common as c
 from gui.icons import app_pixmap, battery_glyph
 from gui.widgets import InfoRow, Pill, SignalBars, SignalChart, StatTile
@@ -401,6 +402,8 @@ class SettingsPage(_Page):
     checkUpdates = Signal()
     openWizard = Signal()
     dataSettingsChanged = Signal()          # limit / den zúčtování → přepočítat
+    smsSettingsChanged = Signal()           # hranice / automatické mazání SMS
+    smsArchiveWipe = Signal()               # vypnutý archiv → smazat ho
     notify = Signal(str, str, str)          # úroveň, titulek, text
 
     THEMES = ("auto", "light", "dark")
@@ -500,6 +503,33 @@ class SettingsPage(_Page):
                                       [self.met], gd))
         self.lay.addWidget(gd)
 
+        # ── Zprávy SMS ──
+        gs = SettingCardGroup(t("grp_sms"), self.view)
+        self.sms_limit = ComboBox(self.view)
+        for v in sms.LIMITS:
+            self.sms_limit.addItem(str(v), userData=v)
+        self.sms_limit.setCurrentIndex(sms.LIMITS.index(sms.limit_value(cfg.get("sms_limit"))))
+        self.sms_limit.setMinimumWidth(100)
+        self.sms_limit.currentIndexChanged.connect(self._save_sms_limit)
+        gs.addSettingCard(_WidgetCard(FIF.MESSAGE, t("set_sms_limit"), t("set_sms_limit_desc"),
+                                      [self.sms_limit], gs))
+        self.sms_auto = SwitchSettingCard(FIF.DELETE, t("set_sms_auto"), t("set_sms_auto_desc"),
+                                          parent=gs)
+        self.sms_auto.setChecked(bool(cfg.get("sms_autodelete")))
+        _switch_texts(self.sms_auto)
+        self.sms_auto.checkedChanged.connect(self._save_sms_auto)
+        gs.addSettingCard(self.sms_auto)
+        self.sms_auto.hide()                # jen na modelech s ověřeným mazáním
+        self.sms_arch = None
+        if sms.archive_supported():
+            self.sms_arch = SwitchSettingCard(FIF.HISTORY, t("set_sms_archive"),
+                                              t("set_sms_archive_desc"), parent=gs)
+            self.sms_arch.setChecked(bool(cfg.get("sms_archive")))
+            _switch_texts(self.sms_arch)
+            self.sms_arch.checkedChanged.connect(self._toggle_sms_archive)
+            gs.addSettingCard(self.sms_arch)
+        self.lay.addWidget(gs)
+
         # ── Aplikace ──
         g2 = SettingCardGroup(t("grp_app"), self.view)
         self.poll = interval_box(self.view, cfg.get("poll_s", 30))
@@ -594,6 +624,40 @@ class SettingsPage(_Page):
     def _save_billing_day(self, i):
         config.save({"billing_day": int(self.bday.itemData(i) or 0)})
         self.dataSettingsChanged.emit()
+
+    def _save_sms_limit(self, i):
+        v = int(self.sms_limit.itemData(i))
+        if v != config.get("sms_limit"):
+            config.save({"sms_limit": v})
+            self.smsSettingsChanged.emit()
+
+    def _save_sms_auto(self, on):
+        config.save({"sms_autodelete": bool(on)})
+        self.smsSettingsChanged.emit()
+
+    def _confirm(self, title, text):
+        box = MessageBox(title, text, self.window())
+        box.yesButton.setText(t("btn_delete"))
+        box.cancelButton.setText(t("btn_cancel"))
+        return bool(box.exec())
+
+    def _toggle_sms_archive(self, on):
+        """Zapnutí hned uloží; vypnutí se ptá, protože archiv smaže."""
+        if on:
+            config.save({"sms_archive": True})
+            self.dataSettingsChanged.emit()         # hned načíst a archivovat
+            return
+        if self._confirm(t("sms_archive_off_title"), t("sms_archive_off_text")):
+            config.save({"sms_archive": False})
+            self.smsArchiveWipe.emit()
+            return
+        self.sms_arch.blockSignals(True)            # zrušeno: přepínač zpět, nic neuložit
+        self.sms_arch.setChecked(True)
+        self.sms_arch.blockSignals(False)
+
+    def set_sms_delete(self, supported):
+        """Automatické mazání nabízet jen tam, kde je mazání ověřené."""
+        self.sms_auto.setVisible(bool(supported))
 
     def set_device(self, info):
         if info and not self.finder.busy:

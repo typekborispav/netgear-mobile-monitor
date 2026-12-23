@@ -7,6 +7,9 @@ stránce Zprávy ukáže vymyšlený snímek a uloží obrázky do OUT_DIR:
   messages.png             3 zprávy (1 nepřečtená, 1 jen v archivu), odznak 2
   messages-login.png       router bez přihlášení
   messages-unverified.png  model, na kterém mazání není ověřené
+  settings.png             Nastavení se skupinou Zprávy SMS (automatika viditelná)
+Navíc ověří přepínač archivu: zrušené vypnutí nechá archiv zapnutý, potvrzené
+ho vypne a vyšle požadavek na smazání. Exit 1, když ne.
 Pak skončí. Automatické testy ho nespouští (otevírá okno).
 """
 
@@ -62,6 +65,7 @@ def main():
     out = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else ".")
     os.makedirs(out, exist_ok=True)
     app = QApplication(sys.argv)
+    config.save({"sms_archive": True})
     win = MainWindow()
     win.resize(1100, 760)
     win.show()
@@ -75,12 +79,33 @@ def main():
         path = os.path.join(out, name + ".png")
         win.grab().save(path)
         print(path)
+
+    s = win.settings
+    s.set_sms_delete(True)
+    win.show_page("settings")
+    wait(600)
+    path = os.path.join(out, "settings.png")
+    s.view.grab().save(path)
+    print(path)
+
+    wiped = []
+    s.smsArchiveWipe.connect(lambda: wiped.append(1))
+    s._confirm = lambda *a: False
+    s.sms_arch.setChecked(False)
+    cancel_ok = s.sms_arch.isChecked() and config.get("sms_archive") is True and not wiped
+    print("zrušené vypnutí archivu:", "OK" if cancel_ok else "CHYBA")
+    s._confirm = lambda *a: True
+    s.sms_arch.setChecked(False)
+    off_ok = not s.sms_arch.isChecked() and config.get("sms_archive") is False and wiped == [1]
+    print("potvrzené vypnutí archivu:", "OK" if off_ok else "CHYBA")
     win.hide()
     app.quit()
+    return 0 if cancel_ok and off_ok else 1
 
 
 if __name__ == "__main__":
     try:
-        main()
+        code = main()
     finally:
         shutil.rmtree(TEMP, ignore_errors=True)
+    sys.exit(code)

@@ -472,6 +472,53 @@ class ControllerTests(unittest.TestCase):
         fake.toast.assert_called_once()
 
 
+class TrimTests(unittest.TestCase):
+    def setUp(self):
+        tests.reset_config(sms_autodelete=True, sms_limit=10)
+        i18n._lang = "cs"
+        self.addCleanup(setattr, i18n, "_lang", None)
+        self.now = msgs(*[raw(i, f"z{i}", f"12/{i:02d}/26 10:00:00 AM") for i in range(1, 13)])
+
+    def fake(self, ask=True, can=True, items=None):
+        f = mock.Mock()
+        f._ask.return_value = ask
+        f.poller.snapshot = {"sms": {"msgs": self.now if items is None else items,
+                                     "can_delete": can, "limit": 20}}   # limit ze snímku je starý
+        return f
+
+    def test_offer_trim(self):
+        from gui import app as gapp
+        f = self.fake()
+        gapp.Controller._maybe_offer_trim(f)
+        f._ask.assert_called_once_with(
+            "Zpráv je víc než hranice",
+            "V routeru je 12 zpráv, hranice je 10. Smazat teď nejstarší SMS nad hranicí (2)?")
+        f.poller.request_delete.assert_called_once_with(
+            [self.now[-1]["fp"], self.now[-2]["fp"]], "trim")
+        f.win.messages.set_deleting.assert_called_once_with(True)
+
+    def test_trim_declined(self):
+        from gui import app as gapp
+        f = self.fake(ask=False)
+        gapp.Controller._maybe_offer_trim(f)
+        f.poller.request_delete.assert_not_called()
+        f.win.messages.set_deleting.assert_not_called()
+
+    def test_no_offer(self):
+        from gui import app as gapp
+        for f in (self.fake(items=self.now[:10]), self.fake(can=False), self.fake(items=[])):
+            gapp.Controller._maybe_offer_trim(f)
+            f._ask.assert_not_called()
+        f = self.fake()
+        f.poller.snapshot = {"sms": None}
+        gapp.Controller._maybe_offer_trim(f)
+        f._ask.assert_not_called()
+        tests.reset_config(sms_autodelete=False, sms_limit=10)
+        f = self.fake()
+        gapp.Controller._maybe_offer_trim(f)
+        f._ask.assert_not_called()
+
+
 class PageLogicTests(unittest.TestCase):
     def setUp(self):
         tests.reset_config()

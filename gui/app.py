@@ -17,7 +17,7 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QSystemTrayIcon
 from qfluentwidgets import (Action, BodyLabel, FluentIcon as FIF, InfoBar,
                             IconWidget, InfoBarIcon, InfoBarPosition,
-                            MessageBoxBase, ProgressBar,
+                            MessageBox, MessageBoxBase, ProgressBar,
                             SubtitleLabel, SystemThemeListener, SystemTrayMenu,
                             Theme, isDarkTheme, setTheme, setThemeColor)
 
@@ -254,6 +254,8 @@ class Controller:
         s.openWizard.connect(self.open_wizard)
         s.notify.connect(self._info_bar)
         s.dataSettingsChanged.connect(self.poller.poll_now)
+        s.smsSettingsChanged.connect(self._on_sms_settings)
+        s.smsArchiveWipe.connect(self.poller.request_archive_wipe)
         w.about.checkUpdates.connect(lambda: self.check_updates(True))
         w.speed.startRequested.connect(self.start_speedtest)
         w.pageShown.connect(self._on_page_shown)
@@ -272,6 +274,34 @@ class Controller:
     def _on_page_shown(self, name):
         if name == "messages":
             self._sync_messages(self.poller.snapshot)
+
+    def _ask(self, title, text):
+        """Dotaz s tlačítky Smazat / Zrušit nad hlavním oknem."""
+        box = MessageBox(title, text, self._ensure_window())
+        box.yesButton.setText(t("btn_delete"))
+        box.cancelButton.setText(t("btn_cancel"))
+        return bool(box.exec())
+
+    def _on_sms_settings(self):
+        self.poller.poll_now()
+        self._maybe_offer_trim()
+
+    def _maybe_offer_trim(self):
+        """Zapnuté automatické mazání nad hranicí: nabídnout smazání nejstarších
+        zpráv nad hranicí (nikdy tiše)."""
+        import sms
+        info = self.poller.snapshot.get("sms") or {}
+        msgs = info.get("msgs")
+        if not config.get("sms_autodelete") or not info.get("can_delete") or not msgs:
+            return
+        limit = sms.limit_value(config.get("sms_limit"))     # snímek může mít starou hranici
+        fps = sms.trim_pick(msgs, limit)
+        if not fps:
+            return
+        if self._ask(t("sms_trim_title"), t("sms_trim_text", len(msgs), limit, len(fps))):
+            self.poller.request_delete(fps, "trim")
+            if self.win is not None:
+                self.win.messages.set_deleting(True)
 
     def _sync_messages(self, snap):
         """Stránka Zprávy + odznak v bočním panelu. Když uživatel stránku právě
@@ -375,6 +405,8 @@ class Controller:
             self.win.fit_overview()             # jen poprvé, po prvních datech
         self.win.details.update_state(snap)
         self.win.settings.set_device(snap.get("device"))
+        if snap.get("sms"):
+            self.win.settings.set_sms_delete(snap["sms"].get("can_delete"))
         self._sync_messages(snap)
         roaming = (snap.get("sig") or {}).get("roaming") is True
         if not self.speed.running:
