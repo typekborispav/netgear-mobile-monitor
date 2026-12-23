@@ -13,6 +13,7 @@ from datetime import datetime
 
 from PySide6.QtCore import QObject, Signal
 
+import battery
 import bts
 import config
 import device
@@ -31,6 +32,7 @@ class Poller(QObject):
     updated = Signal(object)                # dict snímku (viz _snapshot)
     roamingChanged = Signal(bool, object)   # roaming, {via_router, ssid, metered}
     usageAlert = Signal(str, int, object)   # druh (home/roam), úroveň %, stav
+    batteryAlert = Signal(str, object, int) # low/unplugged, úroveň %|None, baterie %
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -39,6 +41,7 @@ class Poller(QObject):
         self._wake = threading.Event()
         self._reconfigure = False
         self._bts_busy = False
+        self.battery = battery.BatteryWatch()   # jen z vlákna polleru
         self.history = deque(maxlen=HISTORY_LEN)   # (čas, rsrp, sinr)
         self.snapshot = {"ok": False, "sig": None, "data": None, "ts": None,
                          "err": None, "bts": ("none", ""), "starting": True}
@@ -79,6 +82,7 @@ class Poller(QObject):
     def _poll_once(self):
         snap = dict(self.snapshot, starting=False)
         fresh_usage = None
+        battery_alerts = []
         try:
             data = n.get_model()
             sig = n.collect_signal(data) if data else None
@@ -89,6 +93,7 @@ class Poller(QObject):
             if data:
                 snap["device"] = device.identify(data)
                 self._remember_device(snap["device"])
+                battery_alerts = self.battery.check(data)
             if sig is not None:
                 mcc, mnc = sig.get("mcc"), sig.get("mnc")
                 self._maybe_update_bts(mcc, mnc)
@@ -113,6 +118,8 @@ class Poller(QObject):
         self.updated.emit(snap)
         for kind, level in (fresh_usage or {}).get("new_alerts") or []:  # jen z tohoto čtení
             self.usageAlert.emit(kind, level, fresh_usage)
+        for kind, level, pct in battery_alerts:
+            self.batteryAlert.emit(kind, level, pct)
 
     def _check_roaming(self, roaming):
         """Při změně roamingu (i při startu rovnou v roamingu) zjistí, jestli jde

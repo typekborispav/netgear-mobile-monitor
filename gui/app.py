@@ -150,6 +150,7 @@ class Controller:
         self.poller.updated.connect(self._on_state)
         self.poller.roamingChanged.connect(self._on_roaming)
         self.poller.usageAlert.connect(self._on_usage_alert)
+        self.poller.batteryAlert.connect(self._on_battery_alert)
         self.speed.started.connect(self._on_speed_changed)
         self.speed.finished.connect(self._on_speed_finished)
         self.speed.failed.connect(self._on_speed_failed)
@@ -450,6 +451,15 @@ class Controller:
         self.toast(t(f"usage_alert_title_{kind}", level), t("usage_alert_text", view[1]),
                    icon=QSystemTrayIcon.Critical if level >= 100 else QSystemTrayIcon.Warning,
                    ms=15000)
+
+    def _on_battery_alert(self, kind, level, pct):
+        if kind == "unplugged":
+            self.toast(t("batt_unplugged_title"), t("batt_unplugged_text", pct),
+                       icon=QSystemTrayIcon.Warning, ms=10000)
+        else:
+            self.toast(t("batt_low_title", pct), t("batt_low_text"),
+                       icon=QSystemTrayIcon.Critical if level <= 10 else QSystemTrayIcon.Warning,
+                       ms=15000)
 
     def _on_update_failed(self, err, manual):
         if self.win is not None:

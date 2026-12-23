@@ -33,6 +33,8 @@ Nastavení Windows 11 (Fluent Design, Mica, světlý i tmavý motiv, pevný boč
   aktualizace. Po návratu domů nastavení vrátí, ale jen pokud ho přepnula ona.
   V Nastavení jde zvolit i režim „Jen upozornit“ nebo funkci vypnout.
 - **Baterie, teplota, počet klientů Wi-Fi, doba běhu.**
+- **Upozornění na baterii routeru:** když router jede z baterie a klesne na 20 %
+  a 10 %, a když se odpojí nabíječka.
 - **Test rychlosti** na vyžádání (Cloudflare, ~75 MB dat). V roamingu je
   automaticky vypnutý.
 - **Ikona v liště** ukazuje sílu signálu sloupečky obarvenými podle kvality

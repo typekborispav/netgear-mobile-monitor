@@ -1,6 +1,7 @@
 """Hlídání baterie routeru (battery.py) a texty upozornění."""
 
 import unittest
+from unittest import mock
 
 import tests  # noqa: F401  (přesměrování APPDATA před importem config)
 
@@ -63,6 +64,64 @@ class BatteryWatchTests(unittest.TestCase):
     def test_missing_data_keeps_state(self):
         self.seq((power(19), [("low", 20, 19)]), (None, []), ({}, []),
                  (power("N/A"), []), (power(19), []))
+
+
+class TextTests(unittest.TestCase):
+    KEYS = ("batt_low_title", "batt_low_text", "batt_unplugged_title", "batt_unplugged_text")
+
+    def test_texts_in_both_languages(self):
+        for lang in ("cs", "en"):
+            for key in self.KEYS:
+                self.assertIn(key, i18n.STRINGS[lang], f"{lang}: {key}")
+        self.assertIn("{}", i18n.STRINGS["cs"]["batt_low_title"])
+        self.assertIn("{}", i18n.STRINGS["en"]["batt_unplugged_text"])
+
+
+class WiringTests(unittest.TestCase):
+    """Poller vyšle batteryAlert z čtení routeru, Controller ukáže upozornění."""
+
+    def setUp(self):
+        tests.reset_config()
+
+    def test_poller_emits_battery_alerts(self):
+        from gui import workers
+        data = tests.fixture("model.json")
+        data["power"].update(battChargeLevel=9, battChargeSource="Battery")
+        p = workers.Poller()
+        got = []
+        p.batteryAlert.connect(lambda *a: got.append(a))
+        with mock.patch.object(workers.n, "get_model", return_value=data), \
+                mock.patch.object(workers.bts, "lookup", return_value=("none", "")), \
+                mock.patch.object(p, "_maybe_update_bts"), \
+                mock.patch.object(p, "_check_roaming"):
+            p._poll_once()
+            p._poll_once()
+        self.assertEqual(got, [("low", 10, 9)])
+
+    def test_poller_ignores_failed_read(self):
+        from gui import workers
+        p = workers.Poller()
+        got = []
+        p.batteryAlert.connect(lambda *a: got.append(a))
+        with mock.patch.object(workers.n, "get_model", return_value=None):
+            p._poll_once()
+        self.assertEqual(got, [])
+
+    def test_controller_toasts(self):
+        from PySide6.QtWidgets import QSystemTrayIcon as Tray
+        from gui import app as gapp
+        fake = mock.Mock()
+        gapp.Controller._on_battery_alert(fake, "low", 10, 9)
+        gapp.Controller._on_battery_alert(fake, "low", 20, 19)
+        gapp.Controller._on_battery_alert(fake, "unplugged", None, 85)
+        calls = fake.toast.call_args_list
+        self.assertEqual([c.args for c in calls], [
+            ("Baterie routeru 9 %", "Router běží z baterie, po vybití se připojení přeruší."),
+            ("Baterie routeru 19 %", "Router běží z baterie, po vybití se připojení přeruší."),
+            ("Nabíječka odpojena", "Router běží z baterie (85 %)."),
+        ])
+        self.assertEqual([c.kwargs["icon"] for c in calls],
+                         [Tray.Critical, Tray.Warning, Tray.Warning])
 
 
 if __name__ == "__main__":
