@@ -16,7 +16,7 @@ z čerstvého čtení.
 
 import hashlib
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 
 LIMITS = (10, 15, 20, 25, 30, 40, 50)
 DEFAULT_LIMIT = 20
@@ -27,6 +27,9 @@ DELETE_VERIFIED = ("MH3150",)
 # M3 ověřeno 23. 12. 2026: „12/17/26 08:25:06 AM“ = 17. prosince). Ostatní dmy;
 # když den/měsíc nedává smysl, parse_time zkusí obrácené pořadí.
 DATE_ORDER = {"MR1100": "mdy", "MH3150": "mdy"}
+# Modely, které rxTime uvádějí v UTC (M3 ověřeno 23. 12. 2026: SMS odeslaná
+# ve 13:22 SEČ má rxTime 12:22). Zobrazuje se v místním čase počítače.
+TIME_UTC = ("MH3150",)
 
 _TIME = re.compile(r"^\s*(\d{1,2})/(\d{1,2})/(\d{2,4})\s+(\d{1,2}):(\d{2}):(\d{2})"
                    r"\s*([AaPp][Mm])?\s*$")
@@ -53,6 +56,11 @@ def parse_time(raw, order="dmy"):
     return None
 
 
+def _local(dt):
+    """UTC (naivní) → místní čas Windows (naivní)."""
+    return dt.replace(tzinfo=timezone.utc).astimezone().replace(tzinfo=None)
+
+
 def parse(data, model=""):
     """Zprávy z model.json, nejnovější první. None = SMS nejsou k dispozici
     (bez přihlášení, router ještě není připravený)."""
@@ -62,7 +70,9 @@ def parse(data, model=""):
     items = s.get("msgs")
     if not isinstance(items, list):
         return None
-    order = DATE_ORDER.get(str(model or "").upper(), "dmy")
+    model = str(model or "").upper()
+    order = DATE_ORDER.get(model, "dmy")
+    utc = model in TIME_UTC
     out, count = [], {}
     for m in items:
         if not isinstance(m, dict):
@@ -76,6 +86,9 @@ def parse(data, model=""):
         key = (time, sender, text)
         n = count.get(key, 0)
         count[key] = n + 1
+        ts = parse_time(time, order)
+        if ts is not None and utc:
+            ts = _local(ts)
         out.append({
             "fp": hashlib.sha256("\x1f".join([time, sender, text, str(n)])
                                  .encode("utf-8")).hexdigest(),
@@ -83,7 +96,7 @@ def parse(data, model=""):
             "sender": sender,
             "text": text,
             "time": time,
-            "ts": parse_time(time, order),
+            "ts": ts,
             "read": m.get("read") is True,
         })
     # Stabilně: shodný čas zachová pořadí routeru (ten dává nejnovější první).

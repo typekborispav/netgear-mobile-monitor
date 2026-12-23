@@ -1,7 +1,8 @@
 """SMS z routeru (sms.py): parsování, otisky, výběr ke smazání. Zprávy vymyšlené."""
 
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
+from unittest import mock
 
 import tests  # noqa: F401  (přesměrování APPDATA před importem config)
 
@@ -69,6 +70,18 @@ class ParseTests(unittest.TestCase):
         m = raw(1, "A", "05/06/26 10:00:00 AM")
         self.assertEqual(sms.parse(model(m), "MH3150")[0]["ts"].date(),
                          datetime(2026, 5, 6).date())
+
+    def test_m3_time_is_utc(self):
+        # Ověřeno 23. 12. 2026: SMS odeslaná ve 13:22 SEČ má na M3 rxTime 12:22 → UTC.
+        m = raw(1, "A", "12/23/26 12:22:55 PM")
+        utc = datetime(2026, 12, 23, 12, 22, 55, tzinfo=timezone.utc)
+        self.assertEqual(sms.parse(model(m), "MH3150")[0]["ts"],
+                         utc.astimezone().replace(tzinfo=None))
+        with mock.patch.object(sms, "_local", lambda dt: dt + timedelta(hours=1)):
+            self.assertEqual(sms.parse(model(m), "MH3150")[0]["ts"],
+                             datetime(2026, 12, 23, 13, 22, 55))
+            self.assertEqual(sms.parse(model(m), "MR6150")[0]["ts"],   # neověřený: beze změny
+                             datetime(2026, 12, 23, 12, 22, 55))
 
     def test_fingerprint_ignores_id(self):
         a = sms.parse(model(raw(5, "A")))[0]["fp"]
