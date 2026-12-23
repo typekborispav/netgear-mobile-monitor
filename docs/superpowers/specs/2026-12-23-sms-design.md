@@ -79,7 +79,12 @@ Po přihlášení `model.json` → `sms`:
   (desítky minut) a mimo pořadí.
 - **`rxTime` je na M3 měsíc/den/rok a v UTC** (SMS odeslaná ve 13:22 SEČ má
   12:22; router `general.timeZoneOffset` 3600). Aplikace ukazuje místní čas.
-- Nové zprávy dostávají `id` o jedno vyšší než nejvyšší dosavadní.
+- Nové zprávy dostávají `id` o jedno vyšší než nejvyšší dosavadní. **`id` je jen
+  pořadí:** po smazání zprávy uprostřed (id 10 z 11) router vyšší přečísloval
+  (11 → 10). Otisk bez `id` a čerstvé čtení před každým smazáním to pokrývají.
+- Dvě SMS a zaplnění paměti v jednom čtení = tři upozornění za sebou; Windows
+  ukázal jen ta o paměti. Proto jedno upozornění na jedno čtení (nová SMS hlavní,
+  varování o paměti připsané).
 - Webové rozhraní routeru posílá `{"sms.deleteId": id}`, `{"sms.deleteAll": 1}`
   a `{"sms.readId": id}` – označení přečtené tedy jde (na M3 ověřit při
   závěrečné zkoušce). Hromadné `deleteAll` se dál nepoužívá.
