@@ -4,7 +4,8 @@
 
 .DESCRIPTION
     1. kontrola: čistý pracovní strom, větev main, tag ještě neexistuje,
-       version.py má stejnou verzi jako -Version, klíč sedí na SIGNING_KEY
+       version.py má stejnou verzi jako -Version, klíč sedí na SIGNING_KEY,
+       testy (python -m unittest discover -s tests -t .) – selhání vydání zastaví
     2. sestavení instalátoru (build.ps1)
     3. podpis klíčem (tools\release-key.ps1) a kontrola podpisu .NET i
        samotnou aplikací (updater.verify_signature)
@@ -46,6 +47,10 @@ try {
     if ([Convert]::ToBase64String($key.ExportSubjectPublicKeyInfo()) -ne $appKey) {
         throw "podpisový klíč nesedí na SIGNING_KEY v updater.py"
     }
+
+    # ---------------------------------------------------------- testy
+    python -m unittest discover -s tests -t .
+    if ($LASTEXITCODE -ne 0) { throw "testy neprošly – vydání zastaveno" }
 
     # ---------------------------------------------------------- sestavení
     powershell -ExecutionPolicy Bypass -File .\build.ps1

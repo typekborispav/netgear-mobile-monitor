@@ -20,12 +20,15 @@ python monitor.py [s]         # hlídač událostí -> WhatsApp alerty (default 
 python speedtest.py [d] [u]   # RUČNÍ test rychlosti (default ~50 MB down + 25 up)
 python notifier.py "text"     # ruční test odeslání WhatsApp zprávy
 python updater.py             # ověří, zda je na GitHubu novější verze
+python -m unittest discover -s tests -t .   # testy logiky (běží i před vydáním)
 powershell -ExecutionPolicy Bypass -File build.ps1   # → dist\NetgearMonitor-Setup-<verze>.exe
 ```
 
 **Testy GUI nikdy nad skutečnými daty:** aplikace je u uživatele nainstalovaná a používaná. Testovací skripty musí před `import config` nastavit `os.environ["APPDATA"]` na dočasnou složku a nesmí číst, přepisovat ani mazat `%APPDATA%\NetgearMonitor`. Controller sestavený přímo (ne přes `main()`) obchází kontrolu jedné instance, takže může běžet vedle uživatelovy aplikace.
 
-Závislosti: `requirements.txt` (requests, PySide6, PySide6-Fluent-Widgets), build `requirements-build.txt` (+ pyinstaller, pillow) a Inno Setup 6.5+ (`winget install JRSoftware.InnoSetup`). `pyserial` jen pro `at_sms.py`. Node most: `cd whatsapp-bridge && npm install`. Žádné testy.
+Závislosti: `requirements.txt` (requests, PySide6, PySide6-Fluent-Widgets), build `requirements-build.txt` (+ pyinstaller, pillow) a Inno Setup 6.5+ (`winget install JRSoftware.InnoSetup`). `pyserial` jen pro `at_sms.py`. Node most: `cd whatsapp-bridge && npm install`.
+
+Testy: `tests/` (unittest, bez závislosti); balíček přesměruje APPDATA do dočasné složky, fixtury jsou anonymizované/vymyšlené (`tests/fixtures/model.json`, BTS databáze se vytváří v testu); `release.ps1` i workflow je spouští před sestavením. `tests/manual/flyout_hit.py` = ruční test proklikávání panelu (otevírá okno).
 
 ## Build, instalátor, vydání, aktualizace
 
