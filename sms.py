@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 import threading
 from datetime import datetime, timezone
 
@@ -302,6 +303,107 @@ class SmsWatch:
             st = self._load()
             seen = set(st["seen"]) if st else set()
             return sum(1 for m in msgs if m["fp"] not in seen)
+
+
+# ── Archiv: zašifrovaná kopie zpráv v počítači (volitelný) ────────────────────
+ARCHIVE_FILE = "sms_archive.dat"
+_ARCHIVE_ENTROPY = b"NetgearMonitor sms archive"
+
+
+def archive_supported():
+    """Archiv jen tam, kde ho jde zašifrovat (DPAPI na Windows)."""
+    return sys.platform == "win32"
+
+
+def _iso(ts):
+    return ts.isoformat() if isinstance(ts, datetime) else None
+
+
+def _from_iso(v):
+    try:
+        return datetime.fromisoformat(v) if isinstance(v, str) else None
+    except ValueError:
+        return None
+
+
+class Archive:
+    """Kopie zpráv v `config.data_dir()/sms_archive.dat` (celý soubor
+    zapečetěný `config.seal`), aby se smazáním z routeru nic neztratilo.
+    Nečitelný soubor = prázdný archiv. Bezpečné z více vláken."""
+
+    def __init__(self, path=None):
+        self._path = path
+        self._lock = threading.Lock()
+        self._items = None
+
+    @property
+    def path(self):
+        if self._path is None:
+            self._path = os.path.join(config.data_dir(), ARCHIVE_FILE)
+        return self._path
+
+    def _read(self):
+        try:
+            with open(self.path, "rb") as f:
+                raw = config.unseal(f.read(), _ARCHIVE_ENTROPY)
+            data = json.loads(raw.decode("utf-8"))
+        except (OSError, AttributeError, ValueError):
+            return []
+        if not (isinstance(data, dict) and data.get("v") == 1
+                and isinstance(data.get("msgs"), list)):
+            return []
+        items = []
+        for m in data["msgs"]:
+            if isinstance(m, dict) and isinstance(m.get("fp"), str):
+                items.append({"fp": m["fp"], "sender": str(m.get("sender") or ""),
+                              "text": str(m.get("text") or ""),
+                              "time": str(m.get("time") or ""), "ts": m.get("ts")
+                              if isinstance(m.get("ts"), str) else None})
+        return items
+
+    def _load(self):
+        if self._items is None:
+            self._items = self._read()
+        return self._items
+
+    def add(self, msgs):
+        """Uloží zprávy, které v archivu ještě nejsou. True = něco přibylo."""
+        with self._lock:
+            items = self._load()
+            have = {m["fp"] for m in items}
+            new = [{"fp": m["fp"], "sender": m.get("sender") or "", "text": m.get("text") or "",
+                    "time": m.get("time") or "", "ts": _iso(m.get("ts"))}
+                   for m in msgs if m["fp"] not in have]
+            if not new:
+                return False
+            data = json.dumps({"v": 1, "msgs": items + new}, ensure_ascii=False).encode("utf-8")
+            tmp = self.path + ".tmp"
+            try:
+                with open(tmp, "wb") as f:
+                    f.write(config.seal(data, _ARCHIVE_ENTROPY))
+                os.replace(tmp, self.path)
+            except OSError:
+                return False    # nic se netváří jako uložené; příští čtení to zkusí znovu
+            items.extend(new)
+            return True
+
+    def only_here(self, msgs):
+        """Archivované zprávy, které už v routeru nejsou (nejnovější první)."""
+        with self._lock:
+            there = {m["fp"] for m in msgs}
+            out = [dict(m, ts=_from_iso(m["ts"])) for m in self._load() if m["fp"] not in there]
+        out.sort(key=lambda m: m["ts"] or datetime.min, reverse=True)
+        return out
+
+    def wipe(self):
+        """Smaže archiv (soubor i paměť)."""
+        with self._lock:
+            self._items = []
+            for p in (self.path, self.path + ".tmp"):
+                try:
+                    os.remove(p)
+                except FileNotFoundError:
+                    pass
 
 
 def preview(text, limit=120):

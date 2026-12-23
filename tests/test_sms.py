@@ -291,5 +291,66 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(os.stat(w.path).st_mtime_ns, before - 10**9)
 
 
+@unittest.skipUnless(sms.archive_supported(), "archiv je jen na Windows (DPAPI)")
+class ArchiveTests(unittest.TestCase):
+    def setUp(self):
+        tests.reset_config()
+
+    def test_archive_roundtrip(self):
+        now = msgs(A, B)
+        a = sms.Archive()
+        self.assertTrue(a.add(now))
+        self.assertFalse(a.add(now))
+        got = sms.Archive().only_here([])
+        self.assertEqual([m["text"] for m in got], ["Kód 2222", "Kód 1111"])
+        self.assertEqual([m["fp"] for m in got], [m["fp"] for m in now])
+        self.assertEqual(got[0]["ts"], now[0]["ts"])
+        self.assertEqual(got[0]["sender"], now[0]["sender"])
+        self.assertEqual(sms.Archive().only_here(now), [])
+        self.assertEqual([m["text"] for m in sms.Archive().only_here(msgs(B))], ["Kód 1111"])
+
+    def test_archive_encrypted(self):
+        a = sms.Archive()
+        a.add(msgs(A, B))
+        with open(a.path, "rb") as f:
+            blob = f.read()
+        for secret in ("Kód 1111", "Kód 2222", "+420600000001", "1111"):
+            self.assertNotIn(secret.encode("utf-8"), blob)
+
+    def test_archive_wipe(self):
+        a = sms.Archive()
+        a.add(msgs(A))
+        a.wipe()
+        self.assertFalse(os.path.exists(a.path))
+        self.assertEqual(a.only_here([]), [])
+        self.assertEqual(sms.Archive().only_here([]), [])
+
+    def test_archive_unreadable(self):
+        a = sms.Archive()
+        a.add(msgs(A))
+        with open(a.path, "wb") as f:
+            f.write(b"nesmysl")
+        b = sms.Archive()
+        self.assertEqual(b.only_here([]), [])
+        self.assertTrue(b.add(msgs(B)))
+        self.assertEqual([m["text"] for m in sms.Archive().only_here([])], ["Kód 2222"])
+
+    def test_archive_write_failure_retries(self):
+        a = sms.Archive()
+        with mock.patch.object(sms.os, "replace", side_effect=OSError("disk plný")):
+            self.assertFalse(a.add(msgs(A)))
+        self.assertEqual(a.only_here([]), [])
+        self.assertTrue(a.add(msgs(A)))
+        self.assertEqual(len(sms.Archive().only_here([])), 1)
+
+    def test_archive_wrong_shape(self):
+        a = sms.Archive()
+        for bad in ({"v": 1}, {"v": 1, "msgs": [{"fp": 1}]}, {"v": 1, "msgs": [{"text": "x"}]},
+                    {"v": 1, "msgs": "x"}, {"v": 2, "msgs": []}, "x"):
+            with open(a.path, "wb") as f:
+                f.write(config.seal(json.dumps(bad).encode("utf-8"), sms._ARCHIVE_ENTROPY))
+            self.assertEqual(sms.Archive().only_here([]), [], bad)
+
+
 if __name__ == "__main__":
     unittest.main()
