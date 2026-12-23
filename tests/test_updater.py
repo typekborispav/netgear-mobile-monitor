@@ -1,27 +1,34 @@
 """Verze, podpis vydání a výběr vydání z GitHubu (updater.py) – bez sítě.
 
 Podpis se ověřuje TESTOVACÍM klíčem: dvojice se vygenerovala jednorázově
-příkazem z plánu docs/superpowers/plans/2026-12-23-testy.md (úkol 4), soukromá
-část se zahodila. Veřejný klíč a podpis nejsou tajné.
+(postup jako v plánu docs/superpowers/plans/2026-12-23-testy.md, úkol 4),
+podepsala MSG a testovací „instalátor“ PAYLOAD, soukromá část se zahodila.
+Veřejný klíč a podpisy nejsou tajné.
 """
 
 import base64
+import hashlib
 import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from tests import ROOT
 
 import updater  # noqa: E402
 
-TEST_KEY = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEX2ctW5cci+DA3wV+RqyQM3+0CWjhozeoozCBhOjWsnUeRDuXGdVXpPUXgslsxfvbMNNPALsppFEQA9sNWKPgMg=="
-TEST_SIG = "1HBq0nEbq/t5DZToXpKnXi2YsvKseUIe4u54N2rI5YB9SpXMHpIqQAHqpWXOZKiqXTQWHUI3Ep9GBoYdLbZYlg=="
+TEST_KEY = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEQrRhVhSMRBlNVSHl4NgDWEIvcVfmcd3s+GRMLqcWkQabCVpeze7cZorB0FMd0/KDGCcan8eeIsiKaE4eSBGUXQ=="
+TEST_SIG = "LgImoAUe3VLCBVCgoNEUmqIymS9iqyDhsRpJ+qbdM8Vg6+VQCQ3WbezPjd1SLbACgmt9jrfS6SrkG09jUr0Nhg=="
 SETUP = "NetgearMonitor-Setup-1.2.3.exe"
 # Velká písmena záměrně: signed_text je převede na malá (tak je podepsal release.ps1).
 MSG = updater.signed_text("1.2.3", SETUP, "AB" * 32).encode()
+# Testovací instalátor a podpis signed_text("1.2.3", SETUP, sha256(PAYLOAD)).
+PAYLOAD = b"NetgearMonitor test installer\n" * 64
+PAYLOAD_SHA = "490d6cad94f70419e025fc355375b62d80edec9392bdf764aa2c682670dc6855"
+DL_SIG = "2ZAme9eweLJnuqt/GeZe/+WlkifrJMo3C5I14Kwh6ReYZXFtWe4Itv4/S88VtaYNcTOU/jTl1B6lfkbuv2IJ9w=="
 
 
 class VersionTests(unittest.TestCase):
@@ -135,6 +142,63 @@ class CheckTests(unittest.TestCase):
         self.assertIsNone(self.check(_release(prerelease=True)))
         self.assertIsNone(self.check(_release(tag_name=f"v{updater.__version__}")))
         self.assertIsNone(self.check(_release(), status=404))
+
+
+@unittest.skipUnless(sys.platform == "win32", "podpis ověřuje Windows CNG, zámek souboru")
+class DownloadVerifyTests(unittest.TestCase):
+    """Celá cesta download(): hash staženého souboru + název + verze proti podpisu."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="nm-upd-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.addCleanup(updater._release_lock)       # cleanup LIFO: zámek pustit před smazáním
+        for p in (patch("updater.tempfile.gettempdir", return_value=self.tmp),
+                  patch.object(updater, "SIGNING_KEY", TEST_KEY)):
+            p.start()
+            self.addCleanup(p.stop)
+        base = updater.DOWNLOAD_PREFIX + "v1.2.3/" + SETUP
+        self.info = {"version": "1.2.3", "asset_name": SETUP, "asset_size": len(PAYLOAD),
+                     "asset_url": base, "sig_url": base + ".sig"}
+
+    def download(self, served=PAYLOAD, **changes):
+        def get(url, **kwargs):
+            if url.endswith(".sig"):
+                return Mock(text=DL_SIG, raise_for_status=lambda: None)
+            r = MagicMock()
+            r.__enter__.return_value = r
+            r.headers = {"Content-Length": str(len(served))}
+            r.iter_content.return_value = [served]
+            return r
+        with patch("updater.requests.get", side_effect=get):
+            return updater.download(dict(self.info, **changes))
+
+    def target(self, name=SETUP):
+        return os.path.join(self.tmp, "NetgearMonitor-update", name)
+
+    def test_fixture_signature_matches_payload(self):
+        self.assertEqual(hashlib.sha256(PAYLOAD).hexdigest(), PAYLOAD_SHA)
+
+    def test_valid_download(self):
+        path = self.download()
+        self.assertEqual(path, self.target())
+        with open(path, "rb") as f:                  # zámek dovoluje čtení
+            self.assertEqual(f.read(), PAYLOAD)
+
+    def test_tampered_file(self):
+        with self.assertRaises(ValueError):
+            self.download(served=PAYLOAD + b"x")
+        self.assertFalse(os.path.exists(self.target()))
+
+    def test_renamed_asset(self):
+        other = "NetgearMonitor-Setup-1.2.4.exe"
+        with self.assertRaises(ValueError):
+            self.download(asset_name=other)
+        self.assertFalse(os.path.exists(self.target(other)))
+
+    def test_other_version(self):
+        with self.assertRaises(ValueError):
+            self.download(version="1.2.4")
+        self.assertFalse(os.path.exists(self.target()))
 
 
 class DownloadTests(unittest.TestCase):
