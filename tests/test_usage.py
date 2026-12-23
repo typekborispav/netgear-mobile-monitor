@@ -96,6 +96,33 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(u["start"], date(2027, 1, 1))
         self.assertEqual(u["home"], 1 * GB)
 
+    def test_late_router_reset_not_counted_twice(self):
+        # Router (jiné hodiny) vynuluje až po začátku období podle Windows.
+        update(counters(20 * GB, 5 * GB), today=date(2026, 12, 31))
+        u = update(counters(20 * GB, 5 * GB), today=date(2027, 1, 1))
+        self.assertEqual((u["home"], u["roam"]), (0, 0))
+        u = update(counters(int(20.5 * GB), 5 * GB), today=date(2027, 1, 1))
+        self.assertEqual(u["home"], GB // 2)
+        u = update(counters(GB // 10, 0), today=date(2027, 1, 2))     # teď router vynuloval
+        self.assertEqual((u["home"], u["roam"]), (GB // 2 + GB // 10, 0))
+
+    def test_late_reset_does_not_fill_new_limit(self):
+        reset_config(home_plan="limited", home_limit_gb=20)
+        update(counters(19 * GB, 0), today=date(2026, 12, 31))
+        u = update(counters(19 * GB, 0), today=date(2027, 1, 1))
+        self.assertEqual(u["pct"]["home"], 0)
+
+    def test_router_reset_on_time_at_new_period(self):
+        update(counters(20 * GB, 0), today=date(2026, 12, 31))
+        u = update(counters(GB // 10, 0), today=date(2027, 1, 1))
+        self.assertEqual(u["home"], GB // 10)
+
+    def test_no_carry_over_after_long_gap(self):
+        # Aplikace neběžela přes přelom: router mezitím vynuloval a napočítal víc.
+        update(counters(20 * GB, 0), today=date(2026, 12, 10))
+        u = update(counters(25 * GB, 0), today=date(2027, 1, 25))
+        self.assertEqual(u["home"], 25 * GB)
+
     def test_corrupt_or_old_ledger_is_ignored(self):
         update(counters(0, 0))                    # vytvoří datovou složku
         for content in ("{", json.dumps({"v": 1, "start": "2026-12-01"})):

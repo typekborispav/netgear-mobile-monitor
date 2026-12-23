@@ -27,6 +27,10 @@ u operátora jiný den zúčtování, než má router. Proto si aplikace vede vl
   podle hodin Windows,
 - na začátku období si zapamatuje stav počítadel routeru (základ) a spotřeba
   = současný stav − základ,
+- při stejném dni jako router je základ 0 – jenže router nuluje podle svých
+  hodin, tedy klidně o den i víc později. Dokud počítadlo nekleslo, je
+  základem stav z konce minulého období (jen když ho aplikace četla nejvýš
+  `CARRY_DAYS` dní před přelomem; kniha si pamatuje `seen`),
 - když router počítadlo vynuluje uprostřed období (jeho vlastní den zúčtování
   nebo reset), dosavadní přírůstek se přičte do `acc` a počítá se dál od nuly.
 
@@ -46,6 +50,7 @@ LEDGER_VERSION = 2
 KINDS = ("home", "roam")
 GB = 1000 ** 3                              # operátoři počítají v dekadických GB
 WARN_LEVELS = (80, 100)                     # % limitu, kdy upozornit
+CARRY_DAYS = 7                              # max. přestávka čtení přes přelom období
 
 
 def _int(v):
@@ -99,6 +104,25 @@ def _save(d):
     os.replace(tmp, _path())
 
 
+def _not_reset_yet(prev, start, cnt):
+    """Počítadla, která router po začátku období `start` ještě nevynuloval.
+
+    Vrací {druh: stav z konce minulého období} pro druhy, jejichž počítadlo od
+    posledního čtení nekleslo – ten stav se stane základem nového období. Jen
+    když aplikace počítadla viděla nejvýš CARRY_DAYS dní před začátkem; po
+    delší přestávce mohl router mezitím vynulovat i napočítat víc než předtím.
+    """
+    try:
+        gap = (start - date.fromisoformat(prev["seen"])).days
+        last = prev["last"]
+    except (KeyError, TypeError, ValueError):
+        return {}
+    if not 0 < gap <= CARRY_DAYS:
+        return {}
+    return {k: last[k] for k in KINDS
+            if isinstance(last.get(k), int) and cnt[k] >= last[k]}
+
+
 def update(data, today=None):
     """Zapracuje aktuální počítadla routeru a vrátí stav spotřeby, nebo None.
 
@@ -119,12 +143,15 @@ def update(data, today=None):
     if led.get("start") != start.isoformat():
         # Nové období (nebo první spuštění). Když se den shoduje s routerem,
         # jeho počítadla už jsou zarovnaná na období → základ 0 (bez ztráty dat).
+        # Router ale nuluje podle SVÝCH hodin (M3 ukazuje rok 2016): dokud
+        # počítadlo neklesne, patří jeho stav ještě minulému období.
         aligned = eff_day == cnt["router_day"]
+        carry = _not_reset_yet(led, start, cnt) if aligned else {}
         led = {
             "v": LEDGER_VERSION,
             "start": start.isoformat(),
             "since": (start if aligned else today).isoformat(),
-            "base": {k: 0 if aligned else cnt[k] for k in KINDS},
+            "base": {k: carry.get(k, 0) if aligned else cnt[k] for k in KINDS},
             "acc": {k: 0 for k in KINDS},
             "last": {k: cnt[k] for k in KINDS},
             "alerted": {k: [] for k in KINDS},
@@ -138,6 +165,7 @@ def update(data, today=None):
             led["base"][k] = 0
         led["last"][k] = cur
         used[k] = led["acc"][k] + max(0, cur - led["base"][k])
+    led["seen"] = today.isoformat()
 
     plan = plan_settings()
     # Co se porovnává s limitem: doma (u omezeného tarifu) i roaming v EU, pokud
