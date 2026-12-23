@@ -35,7 +35,8 @@ class Poller(QObject):
     roamingChanged = Signal(bool, object)   # roaming, {via_router, ssid, metered}
     usageAlert = Signal(str, int, object)   # druh (home/roam), úroveň %, stav
     batteryAlert = Signal(str, object, int) # low/unplugged, úroveň %|None, baterie %
-    smsAlert = Signal(str, object)          # first (počet) / new (zprávy) / full ((počet, hranice)) / memfull
+    smsAlert = Signal(object)               # [(druh, data)] z jednoho čtení: first (počet) / new
+                                            # (zprávy) / full ((počet, hranice)) / memfull (None)
     smsDeleted = Signal(str, int, int)      # důvod all/trim/auto, smazáno, zbývá z hledaných
 
     def __init__(self, parent=None):
@@ -156,8 +157,8 @@ class Poller(QObject):
             self.usageAlert.emit(kind, level, fresh_usage)
         for kind, level, pct in battery_alerts:
             self.batteryAlert.emit(kind, level, pct)
-        for kind, payload in sms_alerts:
-            self.smsAlert.emit(kind, payload)
+        if sms_alerts:                      # najednou: Windows ukáže jen poslední upozornění
+            self.smsAlert.emit(list(sms_alerts))
         if sms_auto:
             self._delete_sms(sms_auto, "auto")
             self.poll_now()

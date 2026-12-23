@@ -525,27 +525,38 @@ class Controller:
                        icon=QSystemTrayIcon.Critical if level <= 10 else QSystemTrayIcon.Warning,
                        ms=15000)
 
-    def _on_sms_alert(self, kind, payload):
-        """Nové SMS / první spuštění / plnící se a plná paměť. Klik = Zprávy."""
+    def _on_sms_alert(self, alerts):
+        """Upozornění SMS z jednoho čtení routeru: `[(druh, data), …]` (first /
+        new / full / memfull). Vždy nejvýš JEDNO upozornění – Windows z jedné
+        ikony ukáže jen poslední, takže by nová SMS zapadla za varování
+        o paměti (ověřeno na M3). Hlavní je nová SMS (nebo souhrn při prvním
+        spuštění), varování o paměti se připíše pod ni. Klik = Zprávy."""
         import sms
-        open_messages = lambda: self.show_window("messages")   # noqa: E731
-        tray = QSystemTrayIcon
-        if kind == "first":
-            self.toast(i18n.tn("sms_first", payload), t("sms_first_text"),
-                       on_click=open_messages, ms=10000)
-        elif kind == "new" and payload:
-            if len(payload) == 1:
-                title, text = t("sms_new_one", payload[0]["sender"]), sms.preview(payload[0]["text"])
+        got = dict(alerts or [])
+        new, memfull, full = got.get("new"), "memfull" in got, got.get("full")
+        if new:
+            if len(new) == 1:
+                title, text = t("sms_new_one", new[0]["sender"]), sms.preview(new[0]["text"])
             else:
-                title = i18n.tn("sms_new_many", len(payload))
-                text = t("sms_new_latest", payload[0]["sender"])
-            self.toast(title, text, on_click=open_messages, ms=10000)
-        elif kind == "full":
-            self.toast(t("sms_full_title"), t("sms_full_text", payload[0]),
-                       on_click=open_messages, icon=tray.Warning, ms=15000)
-        elif kind == "memfull":
-            self.toast(t("sms_memfull_title"), t("sms_memfull_text"),
-                       on_click=open_messages, icon=tray.Critical, ms=15000)
+                title = i18n.tn("sms_new_many", len(new))
+                text = t("sms_new_latest", new[0]["sender"])
+        elif got.get("first"):
+            title, text = i18n.tn("sms_first", got["first"]), t("sms_first_text")
+        elif memfull:                       # samotná paměť: plná je víc než „plní se“
+            title, text = t("sms_memfull_title"), t("sms_memfull_text")
+        elif full:
+            title, text = t("sms_full_title"), t("sms_full_text", full[0])
+        else:
+            return
+        if new or got.get("first"):         # varování o paměti pod hlavní zprávu
+            if memfull:
+                text += "\n" + t("sms_also_memfull")
+            elif full:
+                text += "\n" + t("sms_also_full", full[0])
+        tray = QSystemTrayIcon
+        icon = tray.Critical if memfull else tray.Warning if full else tray.Information
+        self.toast(title, text, on_click=lambda: self.show_window("messages"), icon=icon,
+                   ms=10000 if icon == tray.Information else 15000)
 
     def _on_sms_deleted(self, reason, deleted, remaining):
         """Výsledek mazání z vlákna polleru. Automatika hlásí jen neúspěch."""

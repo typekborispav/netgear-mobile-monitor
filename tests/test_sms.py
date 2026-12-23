@@ -414,7 +414,7 @@ class ControllerTests(unittest.TestCase):
         m2 = sms_msg("+420600000002", "Jiná zpráva", 2)
         for kind, payload in (("first", 12), ("new", [m1]), ("new", [m2, m1]),
                               ("full", (20, 20)), ("memfull", None)):
-            gapp.Controller._on_sms_alert(fake, kind, payload)
+            gapp.Controller._on_sms_alert(fake, [(kind, payload)])
         calls = fake.toast.call_args_list
         self.assertEqual([c.args for c in calls], [
             ("V routeru je 12 nepřečtených SMS", "Otevřete stránku Zprávy v aplikaci."),
@@ -433,8 +433,45 @@ class ControllerTests(unittest.TestCase):
     def test_sms_new_long_text_is_preview(self):
         from gui import app as gapp
         fake = mock.Mock()
-        gapp.Controller._on_sms_alert(fake, "new", [sms_msg("+420600000001", "x" * 300)])
+        gapp.Controller._on_sms_alert(fake, [("new", [sms_msg("+420600000001", "x" * 300)])])
         self.assertEqual(len(fake.toast.call_args.args[1]), 120)
+
+    def test_one_toast_per_poll(self):
+        # Ověřeno na M3 23. 12.: dvě SMS a zaplnění paměti v jednom čtení → tři
+        # upozornění za sebou, Windows ukáže jen poslední → nová SMS zapadla.
+        from PySide6.QtWidgets import QSystemTrayIcon as Tray
+        from gui import app as gapp
+        m1 = sms_msg("+420600000001", "Kód 1234 pro přihlášení")
+        m2 = sms_msg("+420600000002", "Jiná zpráva", 2)
+        cases = [
+            ([("memfull", None), ("new", [m1]), ("full", (11, 10))],
+             ("SMS od +420600000001",
+              "Kód 1234 pro přihlášení\nPaměť na SMS je plná, další zprávy nedorazí."),
+             Tray.Critical),
+            ([("new", [m2, m1]), ("full", (11, 10))],
+             ("2 nové SMS", "Nejnovější od +420600000002.\nPaměť na SMS se plní (11 zpráv)."),
+             Tray.Warning),
+            ([("first", 3), ("full", (12, 10))],
+             ("V routeru jsou 3 nepřečtené SMS",
+              "Otevřete stránku Zprávy v aplikaci.\nPaměť na SMS se plní (12 zpráv)."),
+             Tray.Warning),
+            ([("memfull", None), ("full", (12, 10))],
+             ("Paměť na SMS je plná", "Nové zprávy nedorazí, dokud některé nesmažete."),
+             Tray.Critical),
+        ]
+        for alerts, args, icon in cases:
+            fake = mock.Mock()
+            gapp.Controller._on_sms_alert(fake, alerts)
+            fake.toast.assert_called_once()
+            self.assertEqual(fake.toast.call_args.args, args, alerts)
+            self.assertEqual(fake.toast.call_args.kwargs["icon"], icon, alerts)
+        fake = mock.Mock()
+        gapp.Controller._on_sms_alert(fake, [])
+        fake.toast.assert_not_called()
+
+    def test_also_texts_in_both_languages(self):
+        for key in ("sms_also_memfull", "sms_also_full"):
+            self.assertTrue(key in i18n.STRINGS["cs"] and key in i18n.STRINGS["en"], key)
 
     def test_sms_delete_results(self):
         from PySide6.QtWidgets import QSystemTrayIcon as Tray

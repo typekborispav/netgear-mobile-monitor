@@ -74,7 +74,10 @@ class SmsPollerTests(unittest.TestCase):
         self.router = None
         self.p = workers.Poller()
         self.events, self.snaps = [], []
-        self.p.smsAlert.connect(lambda kind, payload: self.events.append(("alert", kind, payload)))
+        self.emits = []
+        self.p.smsAlert.connect(self.emits.append)
+        self.p.smsAlert.connect(
+            lambda alerts: self.events.extend(("alert", k, p) for k, p in alerts))
         self.p.smsDeleted.connect(lambda why, d, left: self.events.append(("deleted", why, d, left)))
         self.p.updated.connect(self.snaps.append)
         r = lambda: self.router                      # noqa: E731
@@ -148,6 +151,20 @@ class SmsPollerTests(unittest.TestCase):
         self.poll()
         self.assertEqual(self.kinds().count("memfull"), 2)
         self.assertIn(("alert", "memfull", None), self.events)
+
+    def test_alerts_one_signal_per_poll(self):
+        tests.reset_config(sms_limit=10)
+        self.router = FakeRouter(*[m(i) for i in range(1, 10)], alerts=[])
+        self.poll()
+        self.emits.clear()
+        self.router.add(m(10), m(11))
+        self.router.alerts = ["SMSmemFull"]
+        self.poll()
+        self.assertEqual(len(self.emits), 1)
+        self.assertEqual([k for k, _ in self.emits[0]], ["memfull", "new", "full"])
+        self.emits.clear()
+        self.poll()
+        self.assertEqual(self.emits, [])            # bez upozornění žádný signál
 
     def test_sms_error_keeps_poll(self):
         self.router = FakeRouter(m(1))
