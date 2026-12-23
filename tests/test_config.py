@@ -71,5 +71,24 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(config.get("password"), "", blob)
 
 
+class SealTests(unittest.TestCase):
+    def setUp(self):
+        reset_config()
+
+    def test_seal_roundtrip(self):
+        sealed = config.seal(b"abc", b"e1")
+        self.assertEqual(config.unseal(sealed, b"e1"), b"abc")
+        if sys.platform == "win32":
+            self.assertNotEqual(sealed, b"abc")
+            self.assertIsNone(config.unseal(sealed, b"e2"))
+            self.assertIsNone(config.unseal(b"nesmysl", b"e1"))
+
+    def test_sms_defaults(self):
+        cfg = config.load(force=True)
+        self.assertEqual(cfg["sms_limit"], 10)
+        self.assertIs(cfg["sms_autodelete"], False)
+        self.assertIs(cfg["sms_archive"], False)
+
+
 if __name__ == "__main__":
     unittest.main()

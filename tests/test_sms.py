@@ -1,11 +1,14 @@
 """SMS z routeru (sms.py): parsování, otisky, výběr ke smazání. Zprávy vymyšlené."""
 
+import json
+import os
 import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
 import tests  # noqa: F401  (přesměrování APPDATA před importem config)
 
+import config  # noqa: E402
 import sms  # noqa: E402
 
 
@@ -157,6 +160,135 @@ class PickTests(unittest.TestCase):
         self.assertEqual(len(long), 120)
         self.assertTrue(long.endswith("…"))
         self.assertEqual(sms.preview("krátký"), "krátký")
+
+
+def msgs(*raws):
+    return sms.parse(model(*raws), "MH3150")
+
+
+A = raw(1, "Kód 1111", "12/21/26 10:00:00 AM", read=True)
+B = raw(2, "Kód 2222", "12/22/26 10:00:00 AM")
+C = raw(3, "Kód 3333", "12/23/26 10:00:00 AM")
+D = raw(4, "Kód 4444", "12/23/26 11:00:00 AM")
+
+
+class WatchTests(unittest.TestCase):
+    def setUp(self):
+        tests.reset_config()
+
+    def test_first_run_summary(self):
+        w = sms.SmsWatch()
+        self.assertEqual(w.update(msgs(A, B, C), "r1"), {"new": [], "first": 2})
+        self.assertEqual(w.update(msgs(A, B, C), "r1"), {"new": [], "first": None})
+
+    def test_first_run_all_read(self):
+        self.assertEqual(sms.SmsWatch().update(msgs(A), "r1"), {"new": [], "first": None})
+
+    def test_new_message(self):
+        w = sms.SmsWatch()
+        w.update(msgs(A, B), "r1")
+        now = msgs(A, B, C)
+        got = w.update(now, "r1")
+        self.assertEqual([m["fp"] for m in got["new"]], [now[0]["fp"]])
+        self.assertIsNone(got["first"])
+        self.assertEqual(w.update(now, "r1")["new"], [])
+
+    def test_new_newest_first(self):
+        w = sms.SmsWatch()
+        w.update(msgs(A), "r1")
+        now = msgs(A, C, D)
+        self.assertEqual([m["text"] for m in w.update(now, "r1")["new"]],
+                         ["Kód 4444", "Kód 3333"])
+
+    def test_state_persists(self):
+        sms.SmsWatch().update(msgs(A, B), "r1")
+        self.assertEqual(sms.SmsWatch().update(msgs(A, B), "r1"),
+                         {"new": [], "first": None})
+
+    def test_state_has_no_text(self):
+        w = sms.SmsWatch()
+        w.update(msgs(A, B), "r1")
+        with open(w.path, "rb") as f:
+            blob = f.read()
+        for secret in ("Kód 1111", "Kód 2222", "+420600000001"):
+            self.assertNotIn(secret.encode("utf-8"), blob)
+
+    def test_router_change_resets(self):
+        w = sms.SmsWatch()
+        w.update(msgs(A, B), "r1")
+        self.assertEqual(w.update(msgs(A, B), "r2"), {"new": [], "first": 1})
+
+    def test_unreadable_state_is_first_run(self):
+        w = sms.SmsWatch()
+        w.update(msgs(A, B), "r1")
+        with open(w.path, "wb") as f:
+            f.write(b"nesmysl")
+        self.assertEqual(sms.SmsWatch().update(msgs(A, B, C), "r1"),
+                         {"new": [], "first": 2})
+
+    def test_wrong_shape_state_is_first_run(self):
+        w = sms.SmsWatch()
+        w.update(msgs(A), "r1")
+        for bad in ({"v": 1, "router": "r1", "known": "abc"}, [1, 2], {"v": 2}):
+            with open(w.path, "wb") as f:
+                f.write(config.seal(json.dumps(bad).encode("utf-8"), sms._STATE_ENTROPY))
+            self.assertEqual(sms.SmsWatch().update(msgs(A, B, C), "r1"),
+                             {"new": [], "first": 2}, bad)
+
+    def test_known_survives_temporary_empty(self):
+        w = sms.SmsWatch()
+        w.update(msgs(A, B), "r1")
+        self.assertEqual(w.update([], "r1")["new"], [])
+        self.assertEqual(w.update(msgs(A, B), "r1")["new"], [])
+
+    def test_removed_identical_not_new(self):
+        twin1, twin2 = raw(1, "Stejná"), raw(2, "Stejná")
+        w = sms.SmsWatch()
+        w.update(msgs(twin1, twin2), "r1")
+        self.assertEqual(w.update(msgs(twin2), "r1")["new"], [])
+
+    def test_limit_alert_once_and_rearm(self):
+        w = sms.SmsWatch()
+        steps = [((19, 20, True), False), ((20, 20, True), True), ((21, 20, True), False),
+                 ((19, 20, True), False), ((20, 20, True), True)]
+        for args, want in steps:
+            self.assertIs(w.check_limit(*args), want, args)
+
+    def test_limit_inactive(self):
+        w = sms.SmsWatch()
+        self.assertIs(w.check_limit(25, 20, False), False)
+        self.assertIs(w.check_limit(25, 20, True), True)
+
+    def test_limit_flag_persists(self):
+        sms.SmsWatch().check_limit(20, 20, True)
+        self.assertIs(sms.SmsWatch().check_limit(20, 20, True), False)
+
+    def test_seen(self):
+        now = msgs(A, B, C)
+        w = sms.SmsWatch()
+        w.update(now, "r1")
+        self.assertEqual(w.unseen(now), 3)
+        w.mark_seen([now[0]["fp"], now[1]["fp"]])
+        self.assertEqual(w.unseen(now), 1)
+        self.assertEqual(sms.SmsWatch().unseen(now), 1)
+
+    def test_known_capped(self):
+        w = sms.SmsWatch()
+        w.update(msgs(A), "r1")
+        with mock.patch.object(sms, "KNOWN_MAX", 2):
+            w.update(msgs(A, B, C), "r1")
+            w.update(msgs(D), "r1")
+        self.assertLessEqual(len(w._state["known"]), 2)
+        self.assertEqual(w.update(msgs(D), "r1")["new"], [])
+
+    def test_no_write_without_change(self):
+        w = sms.SmsWatch()
+        w.update(msgs(A), "r1")
+        before = os.stat(w.path).st_mtime_ns
+        os.utime(w.path, ns=(before - 10**9, before - 10**9))
+        w.update(msgs(A), "r1")
+        w.check_limit(1, 20, True)
+        self.assertEqual(os.stat(w.path).st_mtime_ns, before - 10**9)
 
 
 if __name__ == "__main__":

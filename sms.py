@@ -15,8 +15,13 @@ z čerstvého čtení.
 """
 
 import hashlib
+import json
+import os
 import re
+import threading
 from datetime import datetime, timezone
+
+import config
 
 # Paměť na SMS je na M3 plná při 12 zprávách (ověřeno 23. 12. 2026) → výchozí
 # hranice 10 nechá 2 volná místa. Vyšší hodnoty pro routery s větší pamětí.
@@ -171,6 +176,132 @@ def autodelete_pick(msgs, new, limit):
 def trim_pick(msgs, limit):
     """Nejstarší zprávy nad hranicí (dotaz při zapnutí automatiky)."""
     return oldest(msgs, len(msgs) - limit)
+
+
+# ── Stav: které zprávy aplikace už zná a které uživatel viděl ────────────────
+STATE_FILE = "sms_state.dat"
+_STATE_ENTROPY = b"NetgearMonitor sms state"
+KNOWN_MAX = 1000        # kolik otisků smazaných zpráv si pamatovat
+
+
+def _fp_list(v):
+    return isinstance(v, list) and all(isinstance(x, str) for x in v)
+
+
+class SmsWatch:
+    """Stav zpráv v `config.data_dir()/sms_state.dat`: otisky známých zpráv
+    (viděných v některém dřívějším čtení), otisky zobrazených na stránce
+    Zprávy, příznak „hranice ohlášena“ a otisk routeru (SIM). Jen otisky,
+    nikdy text; celý soubor je zapečetěný (`config.seal`). Nečitelný soubor
+    = první spuštění. Bezpečné z více vláken; zapisuje jen při změně."""
+
+    def __init__(self, path=None):
+        self._path = path
+        self._lock = threading.Lock()
+        self._state = None
+        self._loaded = False
+
+    @property
+    def path(self):
+        if self._path is None:
+            self._path = os.path.join(config.data_dir(), STATE_FILE)
+        return self._path
+
+    # ── soubor ──
+    def _read(self):
+        try:
+            with open(self.path, "rb") as f:
+                raw = config.unseal(f.read(), _STATE_ENTROPY)
+            st = json.loads(raw.decode("utf-8"))
+        except (OSError, AttributeError, ValueError):
+            return None
+        if not (isinstance(st, dict) and st.get("v") == 1
+                and isinstance(st.get("router"), (str, type(None)))
+                and _fp_list(st.get("known")) and _fp_list(st.get("seen"))
+                and isinstance(st.get("limit_alerted"), bool)):
+            return None
+        return {k: st[k] for k in ("v", "router", "known", "seen", "limit_alerted")}
+
+    def _load(self):
+        if not self._loaded:
+            self._state = self._read()
+            self._loaded = True
+        return self._state
+
+    def _ensure(self):
+        if self._load() is None:
+            self._state = {"v": 1, "router": None, "known": [], "seen": [],
+                           "limit_alerted": False}
+        return self._state
+
+    def _save(self):
+        data = json.dumps(self._state, separators=(",", ":")).encode("utf-8")
+        tmp = self.path + ".tmp"
+        try:
+            with open(tmp, "wb") as f:
+                f.write(config.seal(data, _STATE_ENTROPY))
+            os.replace(tmp, self.path)
+        except OSError:
+            pass    # stav zůstane v paměti; po restartu nejvýš souhrnné upozornění
+
+    # ── veřejné ──
+    def update(self, msgs, router):
+        """Zapíše čtení. Vrátí `{"new": [...], "first": N | None}`: první
+        spuštění (bez stavu / jiný router) = vše známé a `first` = počet
+        nepřečtených podle routeru (0 → None); jinak `new` = neznámé otisky."""
+        fps = [m["fp"] for m in msgs]
+        cap = max(KNOWN_MAX, len(fps))
+        with self._lock:
+            st = self._load()
+            if st is None or st["router"] != router:
+                self._state = {"v": 1, "router": router, "known": fps[:cap], "seen": [],
+                               "limit_alerted": False}
+                self._save()
+                unread = sum(1 for m in msgs if not m.get("read"))
+                return {"new": [], "first": unread or None}
+            known = set(st["known"])
+            new = [m for m in msgs if m["fp"] not in known]
+            now = set(fps)
+            merged = (fps + [fp for fp in st["known"] if fp not in now])[:cap]
+            keep = set(merged)
+            seen = [fp for fp in st["seen"] if fp in keep]
+            if merged != st["known"] or seen != st["seen"]:
+                st["known"], st["seen"] = merged, seen
+                self._save()
+            return {"new": new, "first": None}
+
+    def check_limit(self, count, limit, active):
+        """True jen poprvé, když `count` dosáhne `limit` (a `active`); pod
+        hranicí se upozornění znovu povolí."""
+        with self._lock:
+            st = self._ensure()
+            if count < limit:
+                if st["limit_alerted"]:
+                    st["limit_alerted"] = False
+                    self._save()
+                return False
+            if not active or st["limit_alerted"]:
+                return False
+            st["limit_alerted"] = True
+            self._save()
+            return True
+
+    def mark_seen(self, fps):
+        """Uživatel tyto zprávy viděl na stránce Zprávy."""
+        with self._lock:
+            st = self._ensure()
+            have = set(st["seen"])
+            add = [fp for fp in dict.fromkeys(fps) if fp not in have]
+            if add:
+                st["seen"] = (add + st["seen"])[:max(KNOWN_MAX, len(add))]
+                self._save()
+
+    def unseen(self, msgs):
+        """Kolik zpráv uživatel na stránce Zprávy ještě neviděl."""
+        with self._lock:
+            st = self._load()
+            seen = set(st["seen"]) if st else set()
+            return sum(1 for m in msgs if m["fp"] not in seen)
 
 
 def preview(text, limit=120):

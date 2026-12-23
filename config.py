@@ -38,6 +38,9 @@ DEFAULTS = {
     "metered_owned": "",        # SSID, které na měřené přepnula aplikace (vrátí ho)
     "pending_update": None,     # {"from", "to"} – spuštěný instalátor; po startu se ohlásí výsledek
     "router_id": "",            # otisk SIM routeru (hash ICCID) – heslo se posílá jen „svému“ routeru
+    "sms_limit": 10,            # hranice počtu SMS v routeru (paměť M3 je plná při 12)
+    "sms_autodelete": False,    # nad hranicí mazat nejstarší SMS (po jedné za každou novou)
+    "sms_archive": False,       # zašifrovaná kopie SMS v počítači
 }
 
 # Na Windows se heslo ukládá na disk zašifrované přes DPAPI (dešifrovat ho jde
@@ -124,7 +127,7 @@ def save(values):
 
 
 # ── DPAPI (CryptProtectData) přes ctypes – bez další závislosti ───────────────
-def _crypt(func, blob):
+def _crypt(func, blob, entropy=_ENTROPY):
     import ctypes
     from ctypes import wintypes
 
@@ -136,7 +139,7 @@ def _crypt(func, blob):
         return BLOB(len(b), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char))), buf
 
     src, _keep1 = mk(blob)
-    ent, _keep2 = mk(_ENTROPY)
+    ent, _keep2 = mk(entropy)
     out = BLOB()
     fn = getattr(ctypes.windll.crypt32, func)
     fn.argtypes = [ctypes.POINTER(BLOB), ctypes.c_void_p, ctypes.POINTER(BLOB),
@@ -149,6 +152,24 @@ def _crypt(func, blob):
         return ctypes.string_at(out.pbData, out.cbData)
     finally:
         ctypes.windll.kernel32.LocalFree(out.pbData)
+
+
+def seal(data, entropy):
+    """Zapečetí bajty pro tento účet Windows (DPAPI, vlastní `entropy` pro
+    každý druh souboru). Jinde než na Windows beze změny."""
+    if sys.platform != "win32":
+        return bytes(data)
+    return _crypt("CryptProtectData", bytes(data), entropy)
+
+
+def unseal(blob, entropy):
+    """Opak `seal`. Nečitelné (jiný účet, jiná entropie, poškozené) → None."""
+    if sys.platform != "win32":
+        return bytes(blob)
+    try:
+        return _crypt("CryptUnprotectData", bytes(blob), entropy)
+    except (OSError, ValueError, TypeError):
+        return None
 
 
 def _protect(text):
