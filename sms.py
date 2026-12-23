@@ -18,11 +18,15 @@ import hashlib
 import re
 from datetime import datetime, timezone
 
-LIMITS = (10, 15, 20, 25, 30, 40, 50)
-DEFAULT_LIMIT = 20
+# Paměť na SMS je na M3 plná při 12 zprávách (ověřeno 23. 12. 2026) → výchozí
+# hranice 10 nechá 2 volná místa. Vyšší hodnoty pro routery s větší pamětí.
+LIMITS = (5, 8, 10, 15, 20, 30, 50)
+DEFAULT_LIMIT = 10
 # Modely, na kterých je mazání ověřené (aplikace je veřejná, mazání nevratné;
 # u MR1100 bylo hlášené zaseknutí routeru po hromadném mazání).
 DELETE_VERIFIED = ("MH3150",)
+# Modely, na kterých se smí zprávy označovat jako přečtené (sms.readId).
+READ_VERIFIED = ("MH3150",)
 # Pořadí dne a měsíce v rxTime podle modelu (eternalegypt: MR1100 mm/dd;
 # M3 ověřeno 23. 12. 2026: „12/17/26 08:25:06 AM“ = 17. prosince). Ostatní dmy;
 # když den/měsíc nedává smysl, parse_time zkusí obrácené pořadí.
@@ -118,6 +122,26 @@ def unread(data):
 def can_delete(info):
     """Smí aplikace na tomto modelu mazat? (jen ověřené modely)"""
     return str((info or {}).get("model") or "").upper() in DELETE_VERIFIED
+
+
+def can_mark_read(info):
+    """Smí aplikace na tomto modelu označovat zprávy jako přečtené?"""
+    return str((info or {}).get("model") or "").upper() in READ_VERIFIED
+
+
+def router_full(data):
+    """Hlásí router sám plnou paměť na SMS? (`general.systemAlertList`,
+    webové rozhraní z položky vykreslí „SMS Memory Full“.) None = neví se."""
+    g = data.get("general") if isinstance(data, dict) else None
+    alerts = (g or {}).get("systemAlertList") if isinstance(g, dict) else None
+    items = alerts.get("list") if isinstance(alerts, dict) else None
+    if not isinstance(items, list):
+        return None
+    for a in items:
+        kind = str((a or {}).get("type") or "").lower() if isinstance(a, dict) else ""
+        if "sms" in kind and "full" in kind:
+            return True
+    return False
 
 
 def limit_value(v):

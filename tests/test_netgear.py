@@ -105,6 +105,26 @@ class DeleteSmsTests(unittest.TestCase):
         self.assertFalse(netgear.delete_sms("12"))
         netgear.session.post.assert_not_called()
 
+    def test_mark_sms_read_posts_raw_form(self):
+        self.reply("http://192.168.1.1/success.json")
+        self.assertTrue(netgear.mark_sms_read("7"))
+        netgear.session.post.assert_called_once_with(
+            f"{netgear.BASE_URL}/Forms/config",
+            data="token=tok&sms.readId=7&err_redirect=%2Ferror.json"
+                 "&ok_redirect=%2Fsuccess.json",
+            headers={"Content-Type": "application/x-www-form-urlencoded",
+                     "X-XSRF-TOKEN": "tok"},
+            timeout=15)
+
+    def test_mark_sms_read_error_redirect(self):
+        self.reply("http://192.168.1.1/error.json")
+        self.assertFalse(netgear.mark_sms_read("7"))
+
+    def test_mark_sms_read_without_token(self):
+        netgear.sec_token = None
+        self.assertFalse(netgear.mark_sms_read("7"))
+        netgear.session.post.assert_not_called()
+
     def test_delete_sms_network_error(self):
         netgear.session.post.side_effect = requests.ConnectionError("x")
         self.assertFalse(netgear.delete_sms("12"))

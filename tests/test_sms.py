@@ -109,10 +109,28 @@ class ParseTests(unittest.TestCase):
             self.assertFalse(sms.can_delete(info), info)
 
     def test_limit_value(self):
-        self.assertEqual(sms.limit_value(25), 25)
+        self.assertEqual(sms.limit_value(8), 8)
         self.assertEqual(sms.limit_value("30"), 30)
-        for bad in (7, None, True):
-            self.assertEqual(sms.limit_value(bad), 20, bad)
+        for bad in (25, 7, None, True):
+            self.assertEqual(sms.limit_value(bad), 10, bad)
+
+    def test_router_full(self):
+        def alerts(lst):
+            return {"general": {"systemAlertList": {"list": lst, "count": len(lst)}}}
+        self.assertTrue(sms.router_full(alerts([{"type": "SMSmemFull"}])))
+        self.assertTrue(sms.router_full(alerts([{"type": "WWANdisconnected"},
+                                                {"type": "smsMemoryFull"}])))
+        self.assertFalse(sms.router_full({"general": {"systemAlertList":
+                                                      {"list": [{}], "count": 0}}}))
+        self.assertFalse(sms.router_full(alerts([{"type": "WWANdisconnected"}])))
+        for unknown in ({}, None, {"general": {}},
+                        {"general": {"systemAlertList": {"list": "x"}}}):
+            self.assertIsNone(sms.router_full(unknown), unknown)
+
+    def test_can_mark_read(self):
+        self.assertTrue(sms.can_mark_read({"model": "MH3150"}))
+        for info in ({"model": "MR1100"}, None):
+            self.assertFalse(sms.can_mark_read(info), info)
 
 
 class PickTests(unittest.TestCase):

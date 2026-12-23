@@ -4,6 +4,7 @@ Spuštění z kořene repozitáře:
   python tests\\manual\\sms_delete.py --config KOPIE find "NM test 2312"
   python tests\\manual\\sms_delete.py --config KOPIE delete "NM test 2312" [--variant a|b]
   python tests\\manual\\sms_delete.py --config KOPIE delete-at "12/23/26 12:22:55 PM"
+  python tests\\manual\\sms_delete.py --config KOPIE read "NM test 2312"
 
 `--config` je KOPIE config.json (heslo je v ní zašifrované DPAPI – dešifruje se
 jen pod stejným účtem Windows). Skript běží nad dočasnou APPDATA, do kopie ani
@@ -41,6 +42,8 @@ def _args():
     d = sub.add_parser("delete", help="smaže jen zprávu s přesně tímto textem")
     d.add_argument("text")
     d.add_argument("--variant", choices=("a", "b"), default="a")
+    sub.add_parser("read", help="označí jako přečtenou jen zprávu s přesně tímto textem"
+                   ).add_argument("text")
     t = sub.add_parser("delete-at", help="smaže jen zprávu s přesně tímto rxTime")
     t.add_argument("rxtime")
     t.add_argument("--variant", choices=("a", "b"), default="a")
@@ -87,6 +90,22 @@ def main():
         print(f"  rxTime: {m['time']}  id: {m['id']}")
     if args.cmd == "find":
         return 0 if hits else 1
+
+    if args.cmd == "read":
+        if len(hits) != 1 or not hits[0]["id"]:
+            print("označuji jen při právě jedné shodě s id – nic neoznačeno")
+            return 1
+        target = hits[0]
+        before = {m["fp"]: m["read"] for m in msgs if m["fp"] != target["fp"]}
+        ok = n.mark_sms_read(target["id"])
+        print(f"router požadavek přijal: {'ano' if ok else 'ne'}")
+        time.sleep(2)
+        after = {m["fp"]: m for m in sms.parse(n.get_model(), model) or []}
+        done = (after.get(target["fp"]) or {}).get("read") is True
+        same = all(fp in after and after[fp]["read"] == r for fp, r in before.items())
+        print(f"přečtená: {'ano' if done else 'ne'}")
+        print(f"ostatní beze změny: {'ano' if same else 'ne'}")
+        return 0 if done and same else 1
 
     if len(hits) != 1 or not hits[0]["id"]:
         print("mažu jen při právě jedné shodě s id – nic nesmazáno")
