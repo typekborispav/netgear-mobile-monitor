@@ -1,8 +1,12 @@
 """Spotřeba dat za zúčtovací období (usage.py)."""
 
 import json
+import os
+import shutil
+import tempfile
 import unittest
 from datetime import date
+from unittest.mock import patch
 
 from tests import GB, TEMP_APPDATA, counters, reset_config
 
@@ -21,6 +25,17 @@ class IsolationTests(unittest.TestCase):
         reset_config()
         self.assertTrue(config.CONFIG_PATH.startswith(TEMP_APPDATA))
         self.assertTrue(usage._path().startswith(TEMP_APPDATA))
+
+    def test_reset_config_refuses_dir_outside_temp(self):
+        # Cizí složka = vlastní dočasná složka testu (NIKDY uživatelova data).
+        foreign = tempfile.mkdtemp(prefix="nm-foreign-")
+        self.addCleanup(shutil.rmtree, foreign, True)
+        folder = os.path.join(foreign, "NetgearMonitor")
+        os.makedirs(folder)
+        with patch.object(config, "CONFIG_PATH", os.path.join(folder, "config.json")):
+            with self.assertRaises(RuntimeError):
+                reset_config()
+        self.assertTrue(os.path.isdir(folder))
 
 
 class PeriodTests(unittest.TestCase):

@@ -27,7 +27,18 @@ if ROOT not in sys.path:
 import config  # noqa: E402  (až po přesměrování APPDATA)
 import i18n  # noqa: E402
 
-assert config.CONFIG_PATH.startswith(TEMP_APPDATA), config.CONFIG_PATH
+
+def _inside_temp(path):
+    """True, když `path` leží v dočasné APPDATA testů."""
+    root = os.path.normcase(os.path.abspath(TEMP_APPDATA))
+    path = os.path.normcase(os.path.abspath(path))
+    return os.path.commonpath([root, path]) == root
+
+
+# Ne `assert` – ten by `python -O` vypustil. Kdyby `config` naimportoval někdo
+# dřív než tento balíček, cesta by mířila na skutečná data: testy pak nesmí běžet.
+if not _inside_temp(config.CONFIG_PATH):
+    raise RuntimeError(f"config míří mimo dočasnou složku testů: {config.CONFIG_PATH}")
 
 GB = 1000 ** 3
 _FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
@@ -37,8 +48,12 @@ _fixture_cache = {}
 def reset_config(**values):
     """Čisté nastavení v dočasné složce (smaže i knihu spotřeby).
 
-    S `values` je rovnou uloží (`config.save`)."""
-    shutil.rmtree(os.path.dirname(config.CONFIG_PATH), ignore_errors=True)
+    S `values` je rovnou uloží (`config.save`). Složku mimo dočasnou APPDATA
+    odmítne smazat (RuntimeError)."""
+    folder = os.path.dirname(config.CONFIG_PATH)
+    if not _inside_temp(folder):
+        raise RuntimeError(f"reset_config: {folder} není v dočasné složce testů")
+    shutil.rmtree(folder, ignore_errors=True)
     config._cache = None
     i18n._lang = None
     if values:
