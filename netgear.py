@@ -98,6 +98,11 @@ def form_value(text):
     return quote(str(text), safe="")
 
 
+def is_admin(data):
+    """True, když je relace s routerem přihlášená (`session.userRole` Admin)."""
+    return str(((data or {}).get("session") or {}).get("userRole", "")).lower() == "admin"
+
+
 def login_to_router():
     """Přihlásí se do routeru a uloží secToken do globální session."""
     global sec_token, last_login_error
@@ -148,9 +153,9 @@ def login_to_router():
         # Správné heslo povýší session na Admin (stejná kontrola jako
         # test_connection v tray.py).
         check = get_model()
-        role = str(((check or {}).get("session") or {}).get("userRole", "")).lower()
-        if role != "admin":
+        if not is_admin(check):
             last_login_error = "bad_password"
+            role = ((check or {}).get("session") or {}).get("userRole")
             print(f"❌ Přihlášení selhalo – heslo nesedí (role: {role or '—'}).")
             return False
 
@@ -227,6 +232,45 @@ def send_sms(receiver, text):
     except Exception as e:
         print(f"❌ Chyba při odesílání SMS: {e}")
     return False
+
+
+def delete_sms(msg_id):
+    """Smaže jednu SMS v routeru podle `id` (ověřeno na M3 23. 12. 2026).
+
+    True = router požadavek přijal; jestli zpráva opravdu zmizela, ověří
+    volající novým čtením. Vyžaduje přihlášení (sec_token).
+    """
+    return _sms_action("sms.deleteId", msg_id)
+
+
+def mark_sms_read(msg_id):
+    """Označí jednu SMS v routeru jako přečtenou (`sms.readId`, stejně jako
+    webové rozhraní routeru). True = router požadavek přijal."""
+    return _sms_action("sms.readId", msg_id)
+
+
+def _sms_action(field, msg_id):
+    """Pošle `field=<id>` na /Forms/config stejně jako přihlášení: surový
+    urlencoded řetězec + token v hlavičce. Router přesměruje na
+    success.json / error.json."""
+    if not sec_token:
+        return False
+    payload = (
+        f"token={sec_token}"
+        f"&{field}={form_value(msg_id)}"
+        f"&err_redirect=%2Ferror.json"
+        f"&ok_redirect=%2Fsuccess.json"
+    )
+    headers = {
+        "Content-Type": "application/x-www-form-urlencoded",
+        "X-XSRF-TOKEN": sec_token,
+    }
+    try:
+        res = session.post(f"{BASE_URL}/Forms/config", data=payload, headers=headers,
+                           timeout=15)
+    except requests.RequestException:
+        return False
+    return res.status_code == 200 and not str(res.url or "").endswith("/error.json")
 
 
 def read_sms():

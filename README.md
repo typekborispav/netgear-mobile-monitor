@@ -35,6 +35,11 @@ Nastavení Windows 11 (Fluent Design, Mica, světlý i tmavý motiv, pevný boč
 - **Baterie, teplota, počet klientů Wi-Fi, doba běhu.**
 - **Upozornění na baterii routeru:** když router jede z baterie a klesne na 20 %
   a 10 %, a když se odpojí nabíječka.
+- **SMS z routeru v aplikaci:** stránka Zprávy, upozornění na každou novou SMS,
+  tlačítko Smazat vše a hlídání paměti (paměť M3 pojme jen asi 11–12 zpráv,
+  další pak nedorazí). Volitelně automatické mazání nejstarší zprávy a šifrovaná kopie zpráv
+  v počítači; obojí je ve výchozím stavu vypnuté. Mazání zatím jen na ověřeném
+  modelu (M3). Odesílat SMS firmware routeru nedovolí.
 - **Test rychlosti** na vyžádání (Cloudflare, ~75 MB dat). V roamingu je
   automaticky vypnutý.
 - **Ikona v liště** ukazuje sílu signálu sloupečky obarvenými podle kvality
@@ -66,6 +71,9 @@ Odinstalace: *Nastavení Windows → Aplikace → Netgear Mobile Monitor*.
 
 - **Heslo k routeru** je v `%APPDATA%\NetgearMonitor\config.json` zašifrované
   (Windows DPAPI, přečíst ho jde jen pod vaším účtem Windows).
+- **SMS zůstávají v počítači.** Aplikace si ukládá jen otisky zpráv (ne text),
+  a to zašifrovaně. Volitelný archiv zpráv je také zašifrovaný. Upozornění
+  Windows může ukázat začátek SMS i na zamčené obrazovce.
 - **Heslo dostane jen váš router.** Aplikace si ho při prvním přihlášení zapamatuje
   podle SIM karty. Když na stejné adrese odpoví jiné zařízení (třeba na cizí
   Wi-Fi), heslo se neodešle. Po výměně SIM nebo routeru ho stačí potvrdit
@@ -118,7 +126,9 @@ které jsou dostupné i bez přihlášení. Odesílání SMS firmware novější
 Windows 11 tray app for **Netgear Nighthawk mobile routers** (M1/M2/M3/M5/M6/M7…).
 It auto-detects the router model, shows signal (with explanations of RSRP, SINR
 and RSRQ), network, roaming, data usage per billing period (home and roaming),
-battery, temperature and cell tower location (Czech networks). It switches Wi-Fi
+battery, temperature and cell tower location (Czech networks). It shows text
+messages from the router with a notification for each new one, warns when the
+SMS memory is filling up and can delete messages (verified on the M3). It switches Wi-Fi
 to a metered connection while roaming, runs an on-demand speed test and updates
 itself from GitHub Releases with signature verification. The router password is
 stored encrypted (DPAPI) and sent only to the router it was first used with.

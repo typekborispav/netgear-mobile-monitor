@@ -17,7 +17,7 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QSystemTrayIcon
 from qfluentwidgets import (Action, BodyLabel, FluentIcon as FIF, InfoBar,
                             IconWidget, InfoBarIcon, InfoBarPosition,
-                            MessageBoxBase, ProgressBar,
+                            MessageBox, MessageBoxBase, ProgressBar,
                             SubtitleLabel, SystemThemeListener, SystemTrayMenu,
                             Theme, isDarkTheme, setTheme, setThemeColor)
 
@@ -151,6 +151,9 @@ class Controller:
         self.poller.roamingChanged.connect(self._on_roaming)
         self.poller.usageAlert.connect(self._on_usage_alert)
         self.poller.batteryAlert.connect(self._on_battery_alert)
+        self.poller.smsAlert.connect(self._on_sms_alert)
+        self.poller.smsDeleted.connect(self._on_sms_deleted)
+        app.focusWindowChanged.connect(self._on_focus_window)
         self.speed.started.connect(self._on_speed_changed)
         self.speed.finished.connect(self._on_speed_finished)
         self.speed.failed.connect(self._on_speed_failed)
@@ -252,8 +255,12 @@ class Controller:
         s.openWizard.connect(self.open_wizard)
         s.notify.connect(self._info_bar)
         s.dataSettingsChanged.connect(self.poller.poll_now)
+        s.smsSettingsChanged.connect(self._on_sms_settings)
+        s.smsArchiveWipe.connect(self.poller.request_archive_wipe)
         w.about.checkUpdates.connect(lambda: self.check_updates(True))
         w.speed.startRequested.connect(self.start_speedtest)
+        w.pageShown.connect(self._on_page_shown)
+        w.messages.deleteRequested.connect(lambda fps: self.poller.request_delete(fps, "all"))
         self.win = w
         self._refresh_window(self.poller.snapshot)
         self._on_speed_changed()
@@ -261,7 +268,71 @@ class Controller:
         return w
 
     def show_window(self, page=None):
-        self._ensure_window().bring_to_front(page)
+        w = self._ensure_window()
+        w.bring_to_front(page)
+        self._on_page_shown(w.current_page())
+
+    def _on_page_shown(self, name):
+        if name == "messages":
+            self._sync_messages(self.poller.snapshot)
+
+    def _on_focus_window(self, _window):
+        """Uživatel přepnul do hlavního okna (bylo za jiným oknem): stránka, na
+        které zůstalo, se teď opravdu ukazuje."""
+        if self.win is not None and self.win.isActiveWindow():
+            self._on_page_shown(self.win.current_page())
+
+    def _ask(self, title, text):
+        """Dotaz s tlačítky Smazat / Zrušit nad hlavním oknem."""
+        box = MessageBox(title, text, self._ensure_window())
+        box.yesButton.setText(t("btn_delete"))
+        box.cancelButton.setText(t("btn_cancel"))
+        return bool(box.exec())
+
+    def _on_sms_settings(self):
+        self.poller.poll_now()
+        self._maybe_offer_trim()
+
+    def _maybe_offer_trim(self):
+        """Zapnuté automatické mazání nad hranicí: nabídnout smazání nejstarších
+        zpráv nad hranicí (nikdy tiše)."""
+        import sms
+        info = self.poller.snapshot.get("sms") or {}
+        msgs = info.get("msgs")
+        if not config.get("sms_autodelete") or not info.get("can_delete") or not msgs:
+            return
+        limit = sms.limit_value(config.get("sms_limit"))     # snímek může mít starou hranici
+        fps = sms.trim_pick(msgs, limit)
+        if not fps:
+            return
+        if self._ask(t("sms_trim_title"), t("sms_trim_text", len(msgs), limit, len(fps))):
+            self.poller.request_delete(fps, "trim")
+            if self.win is not None:
+                self.win.messages.set_deleting(True)
+
+    def _sync_messages(self, snap):
+        """Stránka Zprávy + odznak v bočním panelu. Když uživatel stránku právě
+        vidí, zprávy jsou viděné (a v routeru se označí jako přečtené). Okno za
+        jiným oknem se nepočítá (isVisible je i tak True) – dožene to přepnutí
+        do okna (`_on_focus_window`)."""
+        w = self.win
+        if w is None:
+            return
+        info = snap.get("sms")
+        w.messages.update_state(snap)
+        looking = (w.isVisible() and not w.isMinimized() and w.isActiveWindow()
+                   and w.current_page() == "messages")
+        if looking and info and info.get("msgs") is not None:
+            shown = w.messages.fps()
+            self.poller.sms_watch.mark_seen(shown)
+            w.sidebar.set_badge("messages", 0)
+            if info.get("can_mark_read"):
+                visible = set(shown)
+                unread = [m["fp"] for m in info["msgs"] if not m["read"] and m["fp"] in visible]
+                if unread:
+                    self.poller.request_mark_read(unread)
+        else:
+            w.sidebar.set_badge("messages", (info or {}).get("unseen") or 0)
 
     def _info_bar(self, level, title, text):
         if self.win is None:
@@ -344,6 +415,9 @@ class Controller:
             self.win.fit_overview()             # jen poprvé, po prvních datech
         self.win.details.update_state(snap)
         self.win.settings.set_device(snap.get("device"))
+        if snap.get("sms"):
+            self.win.settings.set_sms_delete(snap["sms"].get("can_delete"))
+        self._sync_messages(snap)
         roaming = (snap.get("sig") or {}).get("roaming") is True
         if not self.speed.running:
             self.win.speed.btn.setEnabled(not roaming)
@@ -460,6 +534,65 @@ class Controller:
             self.toast(t("batt_low_title", pct), t("batt_low_text"),
                        icon=QSystemTrayIcon.Critical if level <= 10 else QSystemTrayIcon.Warning,
                        ms=15000)
+
+    def _on_sms_alert(self, alerts):
+        """Upozornění SMS z jednoho čtení routeru: `[(druh, data), …]` (first /
+        new / full / memfull). Vždy nejvýš JEDNO upozornění – Windows z jedné
+        ikony ukáže jen poslední, takže by nová SMS zapadla za varování
+        o paměti (ověřeno na M3). Hlavní je nová SMS (nebo souhrn při prvním
+        spuštění), varování o paměti se připíše pod ni. Klik = Zprávy."""
+        import sms
+        got = dict(alerts or [])
+        new, memfull, full = got.get("new"), "memfull" in got, got.get("full")
+        if new:
+            if len(new) == 1:
+                title, text = t("sms_new_one", new[0]["sender"]), sms.preview(new[0]["text"])
+            else:
+                title = i18n.tn("sms_new_many", len(new))
+                text = t("sms_new_latest", new[0]["sender"])
+        elif got.get("first"):
+            title, text = i18n.tn("sms_first", got["first"]), t("sms_first_text")
+        elif memfull:                       # samotná paměť: plná je víc než „plní se“
+            title, text = t("sms_memfull_title"), t("sms_memfull_text")
+        elif full:
+            title, text = t("sms_full_title"), t("sms_full_text", full[0])
+        else:
+            return
+        if new or got.get("first"):         # varování o paměti pod hlavní zprávu
+            if memfull:
+                text += "\n" + t("sms_also_memfull")
+            elif full:
+                text += "\n" + t("sms_also_full", full[0])
+        tray = QSystemTrayIcon
+        icon = tray.Critical if memfull else tray.Warning if full else tray.Information
+        self.toast(title, text, on_click=lambda: self.show_window("messages"), icon=icon,
+                   ms=10000 if icon == tray.Information else 15000)
+
+    def _on_sms_deleted(self, reason, deleted, remaining):
+        """Výsledek mazání z vlákna polleru. Automatika hlásí jen neúspěch."""
+        if self.win is not None:
+            page = getattr(self.win, "messages", None)
+            if page is not None:
+                page.set_deleting(False)
+        tray = QSystemTrayIcon
+        if reason == "auto":
+            if remaining:
+                self.toast(t("sms_del_title"), t("sms_auto_failed"),
+                           on_click=lambda: self.show_window("messages"),
+                           icon=tray.Warning, ms=10000)
+            return
+        if not remaining:
+            level, text = "success", i18n.tn("sms_del_done", deleted)
+        elif deleted:
+            level, text = "warning", t("sms_del_partial", deleted, remaining)
+        else:
+            level, text = "error", t("sms_del_failed")
+        if self.win is not None and self.win.isVisible():
+            self._info_bar(level, t("sms_del_title"), text)
+        else:
+            icon = tray.Information if level == "success" else tray.Warning
+            self.toast(t("sms_del_title"), text,
+                       on_click=lambda: self.show_window("messages"), icon=icon, ms=8000)
 
     def _on_update_failed(self, err, manual):
         if self.win is not None:

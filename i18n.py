@@ -37,6 +37,17 @@ def t(key, *args):
     return s.format(*args) if args else s
 
 
+def tn(key, n, *args):
+    """Text s počtem `n` ve správném tvaru: `key_1` (1), `key_2` (2–4, jen
+    čeština), `key_5` (ostatní). Chybějící tvar spadne na `key_5`.
+    Formátuje se `(n, *args)`."""
+    form = "_1" if n == 1 else "_2" if 2 <= n <= 4 else "_5"
+    table = STRINGS.get(lang(), {})
+    s = (table.get(key + form) or table.get(key + "_5")
+         or STRINGS["cs"].get(key + form) or STRINGS["cs"].get(key + "_5") or key)
+    return s.format(n, *args)
+
+
 STRINGS = {
     "cs": {
         # navigace / menu
@@ -277,6 +288,53 @@ STRINGS = {
         "btn_next": "Další",
         "btn_finish": "Dokončit",
         "btn_cancel": "Zrušit",
+        # ── SMS ──
+        "nav_messages": "Zprávy",
+        "sms_first_1": "V routeru je {} nepřečtená SMS",
+        "sms_first_2": "V routeru jsou {} nepřečtené SMS",
+        "sms_first_5": "V routeru je {} nepřečtených SMS",
+        "sms_first_text": "Otevřete stránku Zprávy v aplikaci.",
+        "sms_new_one": "SMS od {}",
+        "sms_new_many_2": "{} nové SMS",
+        "sms_new_many_5": "{} nových SMS",
+        "sms_new_latest": "Nejnovější od {}.",
+        "sms_full_title": "Paměť na SMS se plní",
+        "sms_full_text": "V routeru je {} zpráv. Nové zprávy nemusí dorazit.",
+        "sms_memfull_title": "Paměť na SMS je plná",
+        "sms_memfull_text": "Nové zprávy nedorazí, dokud některé nesmažete.",
+        "sms_also_memfull": "Paměť na SMS je plná, další zprávy nedorazí.",
+        "sms_also_full": "Paměť na SMS se plní ({} zpráv).",
+        "sms_auto_failed": "Nejstarší zprávu se z routeru nepodařilo smazat.",
+        "sms_del_title": "Smazání SMS",
+        "sms_del_done_1": "Smazána {} zpráva.",
+        "sms_del_done_2": "Smazány {} zprávy.",
+        "sms_del_done_5": "Smazáno {} zpráv.",
+        "sms_del_partial": "Část zpráv se nepodařilo smazat (smazané: {}, zbývající: {}).",
+        "sms_del_failed": "Zprávy se nepodařilo smazat.",
+        "sms_count_1": "{} zpráva v routeru",
+        "sms_count_2": "{} zprávy v routeru",
+        "sms_count_5": "{} zpráv v routeru",
+        "sms_limit_note": "hranice {}",
+        "btn_delete_all": "Smazat vše",
+        "btn_delete": "Smazat",
+        "sms_not_verified": "Mazání na tomto modelu zatím neověřeno.",
+        "sms_del_confirm": "Smazat {} SMS z routeru? Nejde to vrátit.",
+        "sms_del_archive_note": "Kopie zůstanou v archivu v počítači.",
+        "sms_need_login": "Texty zpráv router ukáže jen po přihlášení. Zadejte heslo v Nastavení.",
+        "sms_unread_router": "Nepřečtené podle routeru: {}",
+        "sms_empty": "V routeru nejsou žádné SMS.",
+        "sms_only_here": "jen v počítači",
+        "grp_sms": "Zprávy SMS",
+        "set_sms_limit": "Hranice zpráv v routeru",
+        "set_sms_limit_desc": "Při dosažení přijde upozornění, že se paměť plní",
+        "set_sms_auto": "Automaticky mazat nejstarší SMS",
+        "set_sms_auto_desc": "Po každé nové zprávě nad hranicí smaže nejstarší",
+        "set_sms_archive": "Uchovávat kopii zpráv v počítači",
+        "set_sms_archive_desc": "Šifrovaně, čitelné jen pod tímto účtem Windows",
+        "sms_archive_off_title": "Smazat archiv zpráv?",
+        "sms_archive_off_text": "Kopie zpráv uložené v počítači se smažou. Zprávy v routeru zůstanou.",
+        "sms_trim_title": "Zpráv je víc než hranice",
+        "sms_trim_text": "V routeru je {} zpráv, hranice je {}. Smazat teď nejstarší SMS nad hranicí ({})?",
     },
     "en": {
         "nav_overview": "Overview",
@@ -506,5 +564,48 @@ STRINGS = {
         "btn_next": "Next",
         "btn_finish": "Finish",
         "btn_cancel": "Cancel",
+        # ── SMS ──
+        "nav_messages": "Messages",
+        "sms_first_1": "There is {} unread text message in the router",
+        "sms_first_5": "There are {} unread text messages in the router",
+        "sms_first_text": "Open the Messages page in the app.",
+        "sms_new_one": "Text message from {}",
+        "sms_new_many_5": "{} new text messages",
+        "sms_new_latest": "Latest from {}.",
+        "sms_full_title": "SMS memory is filling up",
+        "sms_full_text": "There are {} messages in the router. New messages may not arrive.",
+        "sms_memfull_title": "SMS memory is full",
+        "sms_memfull_text": "New messages will not arrive until you delete some.",
+        "sms_also_memfull": "SMS memory is full, further messages will not arrive.",
+        "sms_also_full": "SMS memory is filling up ({} messages).",
+        "sms_auto_failed": "The oldest message could not be deleted from the router.",
+        "sms_del_title": "Deleting messages",
+        "sms_del_done_1": "Deleted {} message.",
+        "sms_del_done_5": "Deleted {} messages.",
+        "sms_del_partial": "Some messages could not be deleted (deleted: {}, remaining: {}).",
+        "sms_del_failed": "The messages could not be deleted.",
+        "sms_count_1": "{} message in the router",
+        "sms_count_5": "{} messages in the router",
+        "sms_limit_note": "limit {}",
+        "btn_delete_all": "Delete all",
+        "btn_delete": "Delete",
+        "sms_not_verified": "Deleting is not yet verified on this model.",
+        "sms_del_confirm": "Delete {} text messages from the router? This cannot be undone.",
+        "sms_del_archive_note": "Copies stay in the archive on this computer.",
+        "sms_need_login": "The router shows message texts only after sign-in. Enter the password in Settings.",
+        "sms_unread_router": "Unread according to the router: {}",
+        "sms_empty": "There are no text messages in the router.",
+        "sms_only_here": "only on this computer",
+        "grp_sms": "Text messages",
+        "set_sms_limit": "Message limit in the router",
+        "set_sms_limit_desc": "You get a warning when the memory is filling up",
+        "set_sms_auto": "Delete the oldest messages automatically",
+        "set_sms_auto_desc": "After each new message above the limit, the oldest one is deleted",
+        "set_sms_archive": "Keep a copy of messages on this computer",
+        "set_sms_archive_desc": "Encrypted, readable only under this Windows account",
+        "sms_archive_off_title": "Delete the message archive?",
+        "sms_archive_off_text": "Copies stored on this computer are deleted. Messages in the router stay.",
+        "sms_trim_title": "More messages than the limit",
+        "sms_trim_text": "There are {} messages in the router and the limit is {}. Delete the oldest messages above the limit ({}) now?",
     },
 }

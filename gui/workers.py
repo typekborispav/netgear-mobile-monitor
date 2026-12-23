@@ -19,11 +19,14 @@ import config
 import device
 import metered
 import netgear as n
+import sms
 import speedtest as st
 import updater
 import usage
 
 HISTORY_LEN = 120                           # vzorků RSRP/SINR pro graf
+DELETE_PAUSE_S = 1.0                        # pauza mezi požadavky na SMS (mazání, přečtení)
+RELOGIN_S = 60                              # ztracené přihlášení: nový pokus nejdřív za tolik s
 
 
 class Poller(QObject):
@@ -33,6 +36,9 @@ class Poller(QObject):
     roamingChanged = Signal(bool, object)   # roaming, {via_router, ssid, metered}
     usageAlert = Signal(str, int, object)   # druh (home/roam), úroveň %, stav
     batteryAlert = Signal(str, object, int) # low/unplugged, úroveň %|None, baterie %
+    smsAlert = Signal(object)               # [(druh, data)] z jednoho čtení: first (počet) / new
+                                            # (zprávy) / full ((počet, hranice)) / memfull (None)
+    smsDeleted = Signal(str, int, int)      # důvod all/trim/auto, smazáno, zbývá z hledaných
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -42,6 +48,15 @@ class Poller(QObject):
         self._reconfigure = False
         self._bts_busy = False
         self.battery = battery.BatteryWatch()   # jen z vlákna polleru
+        self.sms_watch = sms.SmsWatch()
+        self.sms_archive = sms.Archive()
+        self._req_lock = threading.Lock()
+        self._delete_req = []               # [(otisky, důvod)]
+        self._read_req = []                 # otisky k označení jako přečtené
+        self._wipe_req = False
+        self._read_tried = set()            # otisky, které už router dostal k označení
+        self._memfull = None                # poslední hlášení routeru „paměť SMS plná“
+        self._relogin_at = float("-inf")    # poslední pokus o nové přihlášení (monotonic)
         self.history = deque(maxlen=HISTORY_LEN)   # (čas, rsrp, sinr)
         self.snapshot = {"ok": False, "sig": None, "data": None, "ts": None,
                          "err": None, "bts": ("none", ""), "starting": True}
@@ -55,6 +70,24 @@ class Poller(QObject):
         self._wake.set()
 
     def poll_now(self):
+        self._wake.set()
+
+    def request_delete(self, fps, reason):
+        """Smazat zprávy s těmito otisky (ve vlákně polleru, po jedné).
+        Výsledek přijde signálem `smsDeleted`."""
+        with self._req_lock:
+            self._delete_req.append((list(fps), reason))
+        self._wake.set()
+
+    def request_archive_wipe(self):
+        with self._req_lock:
+            self._wipe_req = True
+        self._wake.set()
+
+    def request_mark_read(self, fps):
+        """Označit zprávy jako přečtené i v routeru (jen ověřené modely)."""
+        with self._req_lock:
+            self._read_req.extend(fps)
         self._wake.set()
 
     def reconfigure(self):
@@ -71,6 +104,7 @@ class Poller(QObject):
                 self._reconfigure = False
                 n.apply_config()
                 n.login_to_router()
+            self._handle_requests()
             self._poll_once()
             try:
                 interval = max(5, int(config.get("poll_s")))
@@ -80,13 +114,14 @@ class Poller(QObject):
             self._wake.clear()
 
     def _poll_once(self):
-        snap = dict(self.snapshot, starting=False)
+        snap = dict(self.snapshot, starting=False, sms=None)
         fresh_usage = None
         battery_alerts = []
+        sms_alerts, sms_auto = [], []
         try:
             data = n.get_model()
             sig = n.collect_signal(data) if data else None
-            if sig is None and config.get("password"):   # session vypršela?
+            if config.get("password") and (sig is None or self._session_lost(data)):
                 n.login_to_router()
                 data = n.get_model()
                 sig = n.collect_signal(data) if data else None
@@ -94,6 +129,10 @@ class Poller(QObject):
                 snap["device"] = device.identify(data)
                 self._remember_device(snap["device"])
                 battery_alerts = self.battery.check(data)
+                try:
+                    snap["sms"], sms_alerts, sms_auto = self._check_sms(data, snap["device"])
+                except Exception:           # noqa: BLE001 – SMS nesmí shodit čtení routeru
+                    snap["sms"], sms_alerts, sms_auto = None, [], []
             if sig is not None:
                 mcc, mnc = sig.get("mcc"), sig.get("mnc")
                 self._maybe_update_bts(mcc, mnc)
@@ -120,6 +159,138 @@ class Poller(QObject):
             self.usageAlert.emit(kind, level, fresh_usage)
         for kind, level, pct in battery_alerts:
             self.batteryAlert.emit(kind, level, pct)
+        if sms_alerts:                      # najednou: Windows ukáže jen poslední upozornění
+            self.smsAlert.emit(list(sms_alerts))
+        if sms_auto:
+            self._delete_sms(sms_auto, "auto")
+            self.poll_now()
+
+    def _session_lost(self, data):
+        """Router odpovídá, ale bez přihlášení (restart routeru, vypršelá relace):
+        signál jde, SMS a počítadla dat ne. Nový pokus nejvýš jednou za RELOGIN_S;
+        ne při špatném heslu (router by mohl zamknout) ani u cizího routeru."""
+        if not data or n.is_admin(data):
+            return False
+        if n.last_login_error in ("bad_password", "unknown_router"):
+            return False
+        now = time.monotonic()
+        if now - self._relogin_at < RELOGIN_S:
+            return False
+        self._relogin_at = now
+        return True
+
+    # --- SMS ---
+    def _check_sms(self, data, info):
+        """SMS část snímku + upozornění + otisky k automatickému smazání."""
+        alerts, picks = [], []
+        full = sms.router_full(data)
+        msgs = sms.parse(data, info.get("model"))
+        limit = sms.limit_value(config.get("sms_limit"))
+        can_delete = sms.can_delete(info)
+        auto = bool(config.get("sms_autodelete")) and can_delete
+        out = {"msgs": msgs, "unread": sms.unread(data), "limit": limit,
+               "can_delete": can_delete, "can_mark_read": sms.can_mark_read(info),
+               "autodelete": auto, "unseen": 0, "archived": []}
+        if msgs is not None:                # None = bez přihlášení / router nepřipravený
+            res = self.sms_watch.update(msgs, n.router_fingerprint(data))
+            if res["first"]:
+                alerts.append(("first", res["first"]))
+            if res["new"]:
+                alerts.append(("new", res["new"]))
+            if self.sms_watch.check_limit(len(msgs), limit, not auto):
+                alerts.append(("full", (len(msgs), limit)))
+            if config.get("sms_archive") and sms.archive_supported():
+                self.sms_archive.add(msgs)
+                out["archived"] = self.sms_archive.only_here(msgs)
+            out["unseen"] = self.sms_watch.unseen(msgs)
+            picks = sms.autodelete_pick(msgs, res["new"], limit) if auto else []
+        # Plná paměť podle routeru (M3 ji hlásí už při 11 zprávách). Když v tomto
+        # kole maže automatika, místo se hned uvolní a „další zprávy nedorazí“ by
+        # lhalo; když mazání nepomůže, router to nahlásí i příště a pak se upozorní.
+        if full is True and self._memfull is not True and not picks:
+            alerts.insert(0, ("memfull", None))
+        if full is not None:
+            self._memfull = full is True and not picks
+        return out, alerts, picks
+
+    def _handle_requests(self):
+        """Požadavky z GUI: smazat archiv, mazat zprávy, označit přečtené."""
+        with self._req_lock:
+            wipe, self._wipe_req = self._wipe_req, False
+            deletes, self._delete_req = self._delete_req, []
+            reads, self._read_req = self._read_req, []
+        if wipe:
+            try:
+                self.sms_archive.wipe()
+            except OSError:
+                pass
+        for fps, reason in deletes:
+            self._delete_sms(fps, reason)
+        if reads:
+            self._mark_read(reads)
+
+    @staticmethod
+    def _fresh_sms():
+        """Čerstvé čtení zpráv z routeru: (zprávy | None, popis zařízení)."""
+        data = n.get_model()
+        info = device.identify(data) if data else {}
+        return (sms.parse(data, info.get("model")) if data else None), info
+
+    def _delete_sms(self, fps, reason):
+        """Smaže hledané zprávy po jedné, nejstarší první. Před každým smazáním
+        čerstvé čtení: `id` se dohledá podle otisku, takže přečíslování ani
+        zpráva, která mezitím přijde, nevadí. Vždy vyšle `smsDeleted`."""
+        wanted = set(fps)
+        present = left = None
+        relogged = False
+        try:
+            rounds = len(wanted) + 2
+            for i in range(rounds):
+                msgs, info = self._fresh_sms()
+                if msgs is None and not relogged:
+                    relogged = True
+                    n.login_to_router()
+                    msgs, info = self._fresh_sms()
+                if msgs is None:
+                    break
+                here = [m for m in msgs if m["fp"] in wanted]
+                if present is None:
+                    present = len(here)
+                left = len(here)
+                targets = [m for m in here if m["id"]]
+                if i == rounds - 1 or not targets or not sms.can_delete(info):
+                    break               # poslední kolo jen ověřuje
+                n.delete_sms(targets[-1]["id"])     # zprávy jsou od nejnovější
+                time.sleep(DELETE_PAUSE_S)
+        except Exception:                   # noqa: BLE001 – vlákno nesmí spadnout
+            pass
+        if present is None:
+            present = left = len(wanted)
+        self.smsDeleted.emit(reason, present - left, left)
+
+    def _mark_read(self, fps):
+        """Označí hledané nepřečtené zprávy jako přečtené i v routeru. Každou
+        nejvýš jednou za běh (router, který to ignoruje, nedostane požadavek
+        každých 30 s)."""
+        todo = {fp for fp in fps if fp not in self._read_tried}
+        if not todo:
+            return
+        sent = False
+        try:
+            msgs, info = self._fresh_sms()
+            if msgs is None or not sms.can_mark_read(info):
+                return
+            for m in msgs:
+                if m["fp"] in todo and not m["read"] and m["id"]:
+                    self._read_tried.add(m["fp"])
+                    n.mark_sms_read(m["id"])
+                    sent = True
+                    time.sleep(DELETE_PAUSE_S)
+        except Exception:                   # noqa: BLE001
+            pass
+        finally:
+            if sent:
+                self.poll_now()
 
     def _check_roaming(self, roaming):
         """Při změně roamingu (i při startu rovnou v roamingu) zjistí, jestli jde
