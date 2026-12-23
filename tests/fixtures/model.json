@@ -1,0 +1,18 @@
+{
+  "general": {"deviceName": "Nighthawk M3", "productSKU": "MH3150-100EUS", "model": "MH3150",
+              "FWversion": "NTGX65_TEST", "companyName": "NETGEAR", "devTemperature": 38, "upTime": 571291},
+  "session": {"secToken": "test-token", "userRole": "Admin"},
+  "sim": {"iccid": "8942000000000000001", "SPN": "Vodafone CZ"},
+  "power": {"battChargeLevel": 100, "battChargeSource": "Charger", "charging": false},
+  "wifi": {"clientCount": 4},
+  "wwan": {
+    "connectionText": "5G", "currentPSserviceType": "5GSUB6", "registerNetworkDisplay": "Vodafone CZ",
+    "roaming": false, "roamingType": "Home",
+    "signalStrength": {"bars": 5, "rssi": -51, "rsrp": -83, "rsrq": -12, "sinr": 10,
+                       "nr5gRsrp": -70, "nr5gRsrq": -11, "nr5gSinr": -32768},
+    "dataUsage": {"generic": {"dataTransferred": 21880000000, "dataTransferredRoaming": 0, "billingDay": 1}},
+    "diagInfo": [{"nr5gAttached": true, "endcEnabledConfig": true}]
+  },
+  "wwanadv": {"curBand": "LTE B3", "radioQuality": 69, "cellId": 1234567, "LAC": 12345,
+              "MCC": "230", "MNC": "03"}
+}
