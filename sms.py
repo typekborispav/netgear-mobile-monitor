@@ -23,8 +23,10 @@ DEFAULT_LIMIT = 20
 # Modely, na kterých je mazání ověřené (aplikace je veřejná, mazání nevratné;
 # u MR1100 bylo hlášené zaseknutí routeru po hromadném mazání).
 DELETE_VERIFIED = ("MH3150",)
-# Pořadí dne a měsíce v rxTime podle modelu (eternalegypt: MR1100 mm/dd).
-DATE_ORDER = {"MR1100": "mdy"}
+# Pořadí dne a měsíce v rxTime podle modelu (eternalegypt: MR1100 mm/dd;
+# M3 ověřeno 23. 12. 2026: „12/17/26 08:25:06 AM“ = 17. prosince). Ostatní dmy;
+# když den/měsíc nedává smysl, parse_time zkusí obrácené pořadí.
+DATE_ORDER = {"MR1100": "mdy", "MH3150": "mdy"}
 
 _TIME = re.compile(r"^\s*(\d{1,2})/(\d{1,2})/(\d{2,4})\s+(\d{1,2}):(\d{2}):(\d{2})"
                    r"\s*([AaPp][Mm])?\s*$")

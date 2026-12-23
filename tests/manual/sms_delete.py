@@ -3,6 +3,7 @@
 Spuštění z kořene repozitáře:
   python tests\\manual\\sms_delete.py --config KOPIE find "NM test 2312"
   python tests\\manual\\sms_delete.py --config KOPIE delete "NM test 2312" [--variant a|b]
+  python tests\\manual\\sms_delete.py --config KOPIE delete-at "12/23/26 12:22:55 PM"
 
 `--config` je KOPIE config.json (heslo je v ní zašifrované DPAPI – dešifruje se
 jen pod stejným účtem Windows). Skript běží nad dočasnou APPDATA, do kopie ani
@@ -40,6 +41,9 @@ def _args():
     d = sub.add_parser("delete", help="smaže jen zprávu s přesně tímto textem")
     d.add_argument("text")
     d.add_argument("--variant", choices=("a", "b"), default="a")
+    t = sub.add_parser("delete-at", help="smaže jen zprávu s přesně tímto rxTime")
+    t.add_argument("rxtime")
+    t.add_argument("--variant", choices=("a", "b"), default="a")
     return ap.parse_args()
 
 
@@ -74,7 +78,10 @@ def main():
     if msgs is None:
         print("SMS nejsou k dispozici (router je nedal)")
         return 2
-    hits = [m for m in msgs if m["text"] == args.text]
+    if args.cmd == "delete-at":
+        hits = [m for m in msgs if m["time"] == args.rxtime]
+    else:
+        hits = [m for m in msgs if m["text"] == args.text]
     print(f"model: {model}; zpráv: {len(msgs)}; shod: {len(hits)}")
     for m in hits:
         print(f"  rxTime: {m['time']}  id: {m['id']}")

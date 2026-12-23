@@ -61,8 +61,14 @@ class ParseTests(unittest.TestCase):
                          datetime(2026, 5, 6).date())
         self.assertEqual(sms.parse(model(m), "mr1100")[0]["ts"].date(),
                          datetime(2026, 5, 6).date())
-        self.assertEqual(sms.parse(model(m), "MH3150")[0]["ts"].date(),
+        self.assertEqual(sms.parse(model(m), "MR6150")[0]["ts"].date(),
                          datetime(2026, 6, 5).date())
+
+    def test_m3_date_order_is_mdy(self):
+        # Ověřeno 23. 12. 2026 na M3: rxTime „12/17/26 08:25:06 AM“ = 17. prosince.
+        m = raw(1, "A", "05/06/26 10:00:00 AM")
+        self.assertEqual(sms.parse(model(m), "MH3150")[0]["ts"].date(),
+                         datetime(2026, 5, 6).date())
 
     def test_fingerprint_ignores_id(self):
         a = sms.parse(model(raw(5, "A")))[0]["fp"]
