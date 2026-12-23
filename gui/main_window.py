@@ -17,6 +17,7 @@ from qfluentwidgets.window.fluent_window import FluentWindowBase
 
 from gui import common as c
 from gui.icons import app_icon, app_pixmap
+from gui.messages import MessagesPage
 from gui.pages import AboutPage, DetailsPage, OverviewPage, SettingsPage, SpeedPage
 from i18n import t
 from version import APP_NAME
@@ -37,6 +38,14 @@ class NavItem(QAbstractButton):
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.TabFocus)
         self._kbd = False
+        self._badge = 0
+
+    def set_badge(self, n):
+        """Počet vpravo v kulatém štítku (0 = nic)."""
+        n = max(0, int(n or 0))
+        if n != self._badge:
+            self._badge = n
+            self.update()
 
     def sizeHint(self):
         return QSize(SIDEBAR_W - 24, 42)
@@ -86,9 +95,22 @@ class NavItem(QAbstractButton):
             p.drawRoundedRect(box.adjusted(1, 1, -1, -1), 4, 4)
 
         self.icon_.render(p, QRectF(16, box.center().y() - 8, 16, 16))
+        right = box.width() - 8
+        if self._badge:
+            label = "99+" if self._badge > 99 else str(self._badge)
+            font = getFont(11, QFont.DemiBold)
+            p.setFont(font)
+            w = max(20.0, p.fontMetrics().horizontalAdvance(label) + 12.0)
+            pill = QRectF(box.right() - 12 - w, box.center().y() - 10, w, 20)
+            p.setPen(Qt.NoPen)
+            p.setBrush(themeColor())
+            p.drawRoundedRect(pill, 10, 10)
+            p.setPen(QColor(0, 0, 0) if dark else QColor(255, 255, 255))
+            p.drawText(pill, Qt.AlignCenter, label)
+            right = pill.left() - 8
         p.setPen(QColor(255, 255, 255) if dark else QColor(0, 0, 0, 228))
         p.setFont(self.font())
-        p.drawText(QRectF(48, box.top(), box.width() - 56, box.height()),
+        p.drawText(QRectF(48, box.top(), right - 48, box.height()),
                    Qt.AlignVCenter | Qt.AlignLeft, self.text())
 
 
@@ -148,6 +170,11 @@ class Sidebar(QWidget):
         for item in self.items.values():
             item.update()
 
+    def set_badge(self, key, n):
+        item = self.items.get(key)
+        if item is not None:
+            item.set_badge(n)
+
     def set_state(self, text):
         self.state.setText(text)
 
@@ -166,6 +193,8 @@ def status_text(snap):
 
 
 class MainWindow(FluentWindowBase):
+    pageShown = Signal(str)                 # objectName stránky, která se právě ukázala
+
     def __init__(self):
         super().__init__()
         self.setWindowTitle(APP_NAME)
@@ -183,14 +212,16 @@ class MainWindow(FluentWindowBase):
 
         self.overview = OverviewPage(self)
         self.details = DetailsPage(self)
+        self.messages = MessagesPage(self)
         self.speed = SpeedPage(self)
         self.settings = SettingsPage(self)
         self.about = AboutPage(self)
         self.pages = {"overview": self.overview, "details": self.details,
-                      "speed": self.speed, "settings": self.settings, "about": self.about}
+                      "messages": self.messages, "speed": self.speed,
+                      "settings": self.settings, "about": self.about}
         for key, icon in (("overview", FIF.HOME), ("details", FIF.DOCUMENT),
-                          ("speed", FIF.SPEED_HIGH), ("settings", FIF.SETTING),
-                          ("about", FIF.INFO)):
+                          ("messages", FIF.MESSAGE), ("speed", FIF.SPEED_HIGH),
+                          ("settings", FIF.SETTING), ("about", FIF.INFO)):
             page = self.pages[key]
             page.setProperty("isStackedTransparent", True)
             self.stackedWidget.addWidget(page)
@@ -235,6 +266,7 @@ class MainWindow(FluentWindowBase):
         if w is not None:
             self.sidebar.setCurrentItem(w.objectName())
             self._updateStackedBackground()
+            self.pageShown.emit(w.objectName())
 
     def set_status(self, snap):
         self.sidebar.set_state(status_text(snap))

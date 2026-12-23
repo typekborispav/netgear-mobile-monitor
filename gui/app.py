@@ -256,6 +256,8 @@ class Controller:
         s.dataSettingsChanged.connect(self.poller.poll_now)
         w.about.checkUpdates.connect(lambda: self.check_updates(True))
         w.speed.startRequested.connect(self.start_speedtest)
+        w.pageShown.connect(self._on_page_shown)
+        w.messages.deleteRequested.connect(lambda fps: self.poller.request_delete(fps, "all"))
         self.win = w
         self._refresh_window(self.poller.snapshot)
         self._on_speed_changed()
@@ -263,7 +265,34 @@ class Controller:
         return w
 
     def show_window(self, page=None):
-        self._ensure_window().bring_to_front(page)
+        w = self._ensure_window()
+        w.bring_to_front(page)
+        self._on_page_shown(w.current_page())
+
+    def _on_page_shown(self, name):
+        if name == "messages":
+            self._sync_messages(self.poller.snapshot)
+
+    def _sync_messages(self, snap):
+        """Stránka Zprávy + odznak v bočním panelu. Když uživatel stránku právě
+        vidí, zprávy jsou viděné (a v routeru se označí jako přečtené)."""
+        w = self.win
+        if w is None:
+            return
+        info = snap.get("sms")
+        w.messages.update_state(snap)
+        looking = w.isVisible() and not w.isMinimized() and w.current_page() == "messages"
+        if looking and info and info.get("msgs") is not None:
+            shown = w.messages.fps()
+            self.poller.sms_watch.mark_seen(shown)
+            w.sidebar.set_badge("messages", 0)
+            if info.get("can_mark_read"):
+                visible = set(shown)
+                unread = [m["fp"] for m in info["msgs"] if not m["read"] and m["fp"] in visible]
+                if unread:
+                    self.poller.request_mark_read(unread)
+        else:
+            w.sidebar.set_badge("messages", (info or {}).get("unseen") or 0)
 
     def _info_bar(self, level, title, text):
         if self.win is None:
@@ -346,6 +375,7 @@ class Controller:
             self.win.fit_overview()             # jen poprvé, po prvních datech
         self.win.details.update_state(snap)
         self.win.settings.set_device(snap.get("device"))
+        self._sync_messages(snap)
         roaming = (snap.get("sig") or {}).get("roaming") is True
         if not self.speed.running:
             self.win.speed.btn.setEnabled(not roaming)

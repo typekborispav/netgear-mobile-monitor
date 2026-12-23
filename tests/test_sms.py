@@ -472,5 +472,98 @@ class ControllerTests(unittest.TestCase):
         fake.toast.assert_called_once()
 
 
+class PageLogicTests(unittest.TestCase):
+    def setUp(self):
+        tests.reset_config()
+        i18n._lang = "cs"
+        self.addCleanup(setattr, i18n, "_lang", None)
+
+    def test_view_state(self):
+        from gui import messages as gm
+        self.assertEqual(gm.view_state(None), "offline")
+        self.assertEqual(gm.view_state({"msgs": None, "archived": []}), "login")
+        self.assertEqual(gm.view_state({"msgs": [], "archived": []}), "empty")
+        self.assertEqual(gm.view_state({"msgs": msgs(A), "archived": []}), "list")
+        self.assertEqual(gm.view_state({"msgs": [], "archived": msgs(A)}), "list")
+
+    def test_header_text(self):
+        from gui import messages as gm
+        self.assertEqual(gm.header_text({"msgs": msgs(A, B, C), "limit": 20}),
+                         "3 zprávy v routeru · hranice 20")
+
+    def test_time_text(self):
+        from gui import messages as gm
+        self.assertEqual(gm.time_text({"ts": datetime(2026, 12, 23, 14, 5), "time": "x"}),
+                         "23. 12. 2026 14:05")
+        self.assertEqual(gm.time_text({"ts": None, "time": "12/23/26 02:05:09 PM"}),
+                         "12/23/26 02:05:09 PM")
+        i18n._lang = "en"
+        self.assertEqual(gm.time_text({"ts": datetime(2026, 12, 3, 9, 5), "time": "x"}),
+                         "2026-12-03 09:05")
+
+
+class SyncMessagesTests(unittest.TestCase):
+    def fake(self, page="messages", visible=True):
+        fake = mock.Mock()
+        fake.win.isVisible.return_value = visible
+        fake.win.isMinimized.return_value = False
+        fake.win.current_page.return_value = page
+        fake.win.messages.fps.return_value = ["a", "b"]
+        return fake
+
+    def snap(self, read=(True, True), can_mark_read=True, unseen=3):
+        ms = [{"fp": "a", "read": read[0]}, {"fp": "b", "read": read[1]}]
+        return {"sms": {"msgs": ms, "unseen": unseen, "can_mark_read": can_mark_read,
+                        "archived": []}}
+
+    def test_on_page_marks_seen(self):
+        from gui import app as gapp
+        fake = self.fake()
+        snap = self.snap()
+        gapp.Controller._sync_messages(fake, snap)
+        fake.win.messages.update_state.assert_called_once_with(snap)
+        fake.poller.sms_watch.mark_seen.assert_called_once_with(["a", "b"])
+        fake.win.sidebar.set_badge.assert_called_with("messages", 0)
+        fake.poller.request_mark_read.assert_not_called()      # nic nepřečteného
+
+    def test_other_page_shows_unseen(self):
+        from gui import app as gapp
+        for fake in (self.fake(page="overview"), self.fake(visible=False)):
+            gapp.Controller._sync_messages(fake, self.snap())
+            fake.win.sidebar.set_badge.assert_called_with("messages", 3)
+            fake.poller.sms_watch.mark_seen.assert_not_called()
+
+    def test_no_data_badge_zero(self):
+        from gui import app as gapp
+        fake = self.fake(page="overview")
+        gapp.Controller._sync_messages(fake, {"sms": None})
+        fake.win.sidebar.set_badge.assert_called_with("messages", 0)
+
+    def test_on_page_marks_unread_read(self):
+        from gui import app as gapp
+        fake = self.fake()
+        gapp.Controller._sync_messages(fake, self.snap(read=(False, True)))
+        fake.poller.request_mark_read.assert_called_once_with(["a"])
+        fake = self.fake()
+        gapp.Controller._sync_messages(fake, self.snap(read=(False, True), can_mark_read=False))
+        fake.poller.request_mark_read.assert_not_called()
+
+    def test_page_shown(self):
+        from gui import app as gapp
+        fake = mock.Mock()
+        gapp.Controller._on_page_shown(fake, "messages")
+        fake._sync_messages.assert_called_once_with(fake.poller.snapshot)
+        fake.reset_mock()
+        gapp.Controller._on_page_shown(fake, "overview")
+        fake._sync_messages.assert_not_called()
+
+    def test_no_window(self):
+        from gui import app as gapp
+        fake = mock.Mock()
+        fake.win = None
+        gapp.Controller._sync_messages(fake, self.snap())
+        fake.poller.sms_watch.mark_seen.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
