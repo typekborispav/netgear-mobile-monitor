@@ -21,13 +21,17 @@ internetu.
 5. Volitelně (výchozí VYPNUTO): **automatické mazání nejstarší** zprávy.
 6. Volitelně (výchozí VYPNUTO): **archiv v počítači** – kopie zpráv,
    zašifrovaná, aby se smazáním nic neztratilo.
+7. **Naléhavé upozornění, když router sám ohlásí plnou paměť** (doplněno po
+   ověření, viz níže).
+8. **Označit zprávy jako přečtené i v routeru**, když je uživatel otevře
+   na stránce Zprávy (doplněno po ověření).
 
 ## Mimo rozsah (non-goals)
 
 - Odesílání SMS – firmware M3 ho blokuje (`sms.sendSupported = false`).
 - Mazání jednotlivých zpráv v UI (uživateli stačí „všechno najednou“).
-- Označení zprávy na routeru jako přečtené – API není známé; aplikace si
-  přečtení vede sama.
+- ~~Označení zprávy na routeru jako přečtené~~ – API se našlo (`sms.readId`),
+  přesunuto do cílů (cíl 8).
 - Upozornění na SMS bez přihlášení (bez hesla router texty nedá).
 - Zjišťování skutečné kapacity paměti zaplněním (stojí SMS, hrozí výpadek).
 
@@ -62,11 +66,33 @@ Po přihlášení `model.json` → `sms`:
   Posílat stejně jako přihlášení: surový urlencoded řetězec + hlavička
   `X-XSRF-TOKEN` (Netgear je na formát citlivý).
 
+## Ověřeno na M3 (23. 12. 2026, se souhlasem uživatele)
+
+- **Mazání `sms.deleteId` funguje** (surový formulář jako přihlášení): smazány
+  dvě zkušební SMS uživatele, ostatní zůstaly, `id` ostatních se nezměnila.
+- **Paměť na SMS je plná při 12 zprávách** (webové rozhraní: „SMS Memory Full –
+  Please delete some messages to receive new ones“). Router to hlásí v
+  `general.systemAlertList.list[].type` (webové rozhraní vykresluje položku
+  `SMSmemFull`); při 10 a 11 zprávách je seznam prázdný. Přesný tvar položky
+  při plné paměti zatím neviděn.
+- Zprávy, které nedošly kvůli plné paměti, operátor drží a doručuje se zpožděním
+  (desítky minut) a mimo pořadí.
+- **`rxTime` je na M3 měsíc/den/rok a v UTC** (SMS odeslaná ve 13:22 SEČ má
+  12:22; router `general.timeZoneOffset` 3600). Aplikace ukazuje místní čas.
+- Nové zprávy dostávají `id` o jedno vyšší než nejvyšší dosavadní.
+- Webové rozhraní routeru posílá `{"sms.deleteId": id}`, `{"sms.deleteAll": 1}`
+  a `{"sms.readId": id}` – označení přečtené tedy jde (na M3 ověřit při
+  závěrečné zkoušce). Hromadné `deleteAll` se dál nepoužívá.
+
 ## Rozhodnutí uživatele
 
 - Mazání ano, stačí **„Smazat vše“**.
-- **Hranice 20 zpráv** (výchozí, v Nastavení změnitelná). Při ní upozornění;
+- **Hranice 10 zpráv** (výchozí, v Nastavení změnitelná; původně 20, změněno
+  23. 12. po zjištění, že paměť M3 je plná při 12). Při ní upozornění;
   s automatickým mazáním se počet drží na hranici.
+- **Plná paměť podle routeru** → vždy naléhavé upozornění „Paměť na SMS je
+  plná“, nezávisle na hranici a automatice (schváleno 23. 12.).
+- **Označit přečtené v routeru** při otevření stránky Zprávy (schváleno 23. 12.).
 - Automatické mazání: **volitelné, výchozí vypnuto**; „když dochází paměť, po
   každé příchozí zprávě se smaže jedna nejstarší“.
 - Archiv v počítači: **volitelný, výchozí vypnuto**.
@@ -106,7 +132,7 @@ mazání smí brát jen známé zprávy; zprávu z tohoto čtení nikdy.
   jako viděné.
 - Seznam, nejnovější nahoře: odesílatel, čas, celý text (označitelný kvůli
   kopírování kódů), tečka u nepřečtených podle routeru.
-- Hlavička: „N zpráv v routeru · hranice 20“ a tlačítko **Smazat vše**.
+- Hlavička: „N zpráv v routeru · hranice 10“ a tlačítko **Smazat vše**.
 - Bez hesla: počet nepřečtených z dat bez přihlášení + výzva k přihlášení
   (stejný styl jako u spotřeby dat). Offline: prázdný stav.
 - S archivem: pod zprávami z routeru i archivované, které už v routeru nejsou,
@@ -138,7 +164,22 @@ mazání smí brát jen známé zprávy; zprávu z tohoto čtení nikdy.
   Mazání stejnou cestou jako Smazat vše (po jedné, ověřit). Upozornění na
   plnou paměť se pak neukazuje.
 - Hranice v Nastavení: ComboBox (SpinBox je ve Fluent Widgets rozbitý)
-  s hodnotami 10, 15, 20, 25, 30, 40, 50; výchozí 20.
+  s hodnotami 5, 8, 10, 15, 20, 30, 50; výchozí 10.
+- **Plná paměť podle routeru:** jakmile `general.systemAlertList` obsahuje
+  položku, jejíž `type` obsahuje „sms“ a „full“ (bez ohledu na velikost
+  písmen; očekáváno `SMSmemFull`), jedno naléhavé upozornění „Paměť na SMS je
+  plná – nové zprávy nedorazí, dokud některé nesmažete“ (klik = Zprávy). Znovu
+  až poté, co hlášení zmizí. Platí i s automatickým mazáním.
+
+### Označení přečtených v routeru
+- Když je okno vidět na stránce Zprávy, zprávy z routeru, které router vede
+  jako nepřečtené, se označí jako přečtené (`sms.readId`) – ve vlákně polleru,
+  po jedné, `id` dohledané podle otisku z čerstvého čtení, krátká pauza.
+- Jen na modelech, kde je to ověřené (M3 po závěrečné zkoušce). Každou zprávu
+  aplikace zkusí označit nejvýš jednou za běh (při selhání žádné opakování
+  každých 30 s).
+- Odznak „neviděné“ v bočním panelu zůstává podle aplikace (funguje i na
+  modelech bez ověřeného označování).
 
 ### Archiv (volitelný)
 - Jen Windows (DPAPI jako heslo, jiná entropie); jinde volba není.
@@ -147,13 +188,13 @@ mazání smí brát jen známé zprávy; zprávu z tohoto čtení nikdy.
 - Smazat vše archiv nemaže.
 
 ### Nastavení (nová skupina „Zprávy SMS“)
-- Hranice zpráv v routeru (ComboBox, 20).
+- Hranice zpráv v routeru (ComboBox, 10).
 - Automaticky mazat nejstarší SMS (přepínač, vypnuto) – popis „Po každé nové
   zprávě nad hranicí smaže nejstarší“.
 - Uchovávat kopii zpráv v počítači (přepínač, vypnuto; jen Windows) – popis
   „Šifrovaně, čitelné jen pod tímto účtem Windows“.
 
-Nové klíče configu: `sms_limit` (20), `sms_autodelete` (False),
+Nové klíče configu: `sms_limit` (10), `sms_autodelete` (False),
 `sms_archive` (False).
 
 ## Rozhodnutí po kontrole návrhu (rozhodl stavitel, uživatel může změnit)
