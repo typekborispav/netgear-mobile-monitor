@@ -1,0 +1,126 @@
+"""SMS z routeru (sms.py): parsování, otisky, výběr ke smazání. Zprávy vymyšlené."""
+
+import unittest
+from datetime import datetime
+
+import tests  # noqa: F401  (přesměrování APPDATA před importem config)
+
+import sms  # noqa: E402
+
+
+def raw(i, text, time="23/12/26 02:05:09 PM", sender="+420600000001", read=False):
+    return {"id": str(i), "rxTime": time, "text": text, "sender": sender, "read": read}
+
+
+def model(*msgs, ready=True, name="MH3150"):
+    return {"general": {"model": name},
+            "sms": {"ready": ready, "unreadMsgs": sum(not m["read"] for m in msgs),
+                    "msgCount": len(msgs), "msgs": list(msgs) + [{"id": None}]}}
+
+
+def five(no_id_oldest=False):
+    """m5 (nejnovější) … m1 (nejstarší), 25. … 21. 12. 2026."""
+    items = [raw(i, f"zprava {i}", f"2{i}/12/26 10:00:00 AM") for i in range(5, 0, -1)]
+    if no_id_oldest:
+        items[-1]["id"] = None
+    return sms.parse(model(*items))
+
+
+class ParseTests(unittest.TestCase):
+    def test_parse_skips_empty_entry_and_orders_newest_first(self):
+        msgs = sms.parse(model(raw(1, "A", "22/12/26 09:00:00 AM"), raw(2, "B")))
+        self.assertEqual([m["text"] for m in msgs], ["B", "A"])
+        self.assertEqual([m["id"] for m in msgs], ["2", "1"])
+        self.assertEqual(msgs[0]["ts"], datetime(2026, 12, 23, 14, 5, 9))
+        self.assertEqual(msgs[0]["time"], "23/12/26 02:05:09 PM")
+        self.assertFalse(msgs[0]["read"])
+
+    def test_parse_without_login_returns_none(self):
+        data = {"sms": {"ready": True, "unreadMsgs": 3}}
+        self.assertIsNone(sms.parse(data))
+        self.assertEqual(sms.unread(data), 3)
+        self.assertIsNone(sms.parse(None))
+        self.assertIsNone(sms.parse({}))
+
+    def test_parse_not_ready_returns_none(self):
+        self.assertIsNone(sms.parse(model(raw(1, "A"), ready=False)))
+
+    def test_parse_time(self):
+        want = datetime(2026, 12, 23, 14, 5, 9)
+        self.assertEqual(sms.parse_time("23/12/26 02:05:09 PM"), want)
+        self.assertEqual(sms.parse_time("12/23/26 02:05:09 PM", "mdy"), want)
+        self.assertEqual(sms.parse_time("12/23/26 02:05:09 PM"), want)   # záloha
+        self.assertEqual(sms.parse_time("01/02/26 12:00:00 AM"), datetime(2026, 2, 1, 0, 0))
+        self.assertEqual(sms.parse_time("01/02/26 12:30:00 PM"), datetime(2026, 2, 1, 12, 30))
+        for bad in ("nesmysl", "", None):
+            self.assertIsNone(sms.parse_time(bad), bad)
+
+    def test_date_order_by_model(self):
+        m = raw(1, "A", "05/06/26 10:00:00 AM")
+        self.assertEqual(sms.parse(model(m), "MR1100")[0]["ts"].date(),
+                         datetime(2026, 5, 6).date())
+        self.assertEqual(sms.parse(model(m), "mr1100")[0]["ts"].date(),
+                         datetime(2026, 5, 6).date())
+        self.assertEqual(sms.parse(model(m), "MH3150")[0]["ts"].date(),
+                         datetime(2026, 6, 5).date())
+
+    def test_fingerprint_ignores_id(self):
+        a = sms.parse(model(raw(5, "A")))[0]["fp"]
+        b = sms.parse(model(raw(7, "A")))[0]["fp"]
+        self.assertEqual(a, b)
+
+    def test_identical_messages_distinct_fps(self):
+        two = sms.parse(model(raw(2, "X"), raw(1, "X")))
+        self.assertNotEqual(two[0]["fp"], two[1]["fp"])
+        one = sms.parse(model(raw(1, "X")))
+        self.assertEqual(one[0]["fp"], two[0]["fp"])
+
+    def test_odd_types(self):
+        m = raw(1, "A")
+        m["sender"] = 123
+        del m["read"]
+        got = sms.parse({"sms": {"ready": True, "msgs": [m]}})[0]
+        self.assertEqual(got["sender"], "123")
+        self.assertFalse(got["read"])
+
+    def test_can_delete(self):
+        self.assertTrue(sms.can_delete({"model": "MH3150"}))
+        self.assertTrue(sms.can_delete({"model": "mh3150"}))
+        for info in ({"model": "MR1100"}, {}, None):
+            self.assertFalse(sms.can_delete(info), info)
+
+    def test_limit_value(self):
+        self.assertEqual(sms.limit_value(25), 25)
+        self.assertEqual(sms.limit_value("30"), 30)
+        for bad in (7, None, True):
+            self.assertEqual(sms.limit_value(bad), 20, bad)
+
+
+class PickTests(unittest.TestCase):
+    def test_autodelete_pick(self):
+        msgs = five()
+        m5, m4, m2, m1 = msgs[0], msgs[1], msgs[3], msgs[4]
+        self.assertEqual(sms.autodelete_pick(msgs, [m5], 4), [m1["fp"]])
+        self.assertEqual(sms.autodelete_pick(msgs, [m5], 5), [])
+        self.assertEqual(sms.autodelete_pick(msgs, [m5, m4], 3), [m1["fp"], m2["fp"]])
+        self.assertEqual(sms.autodelete_pick(msgs, [], 3), [])
+        msgs = five(no_id_oldest=True)
+        self.assertEqual(sms.autodelete_pick(msgs, [msgs[0]], 4), [msgs[3]["fp"]])
+
+    def test_trim_pick(self):
+        msgs = five()
+        self.assertEqual(sms.trim_pick(msgs, 3), [msgs[4]["fp"], msgs[3]["fp"]])
+        self.assertEqual(sms.trim_pick(msgs, 5), [])
+        self.assertEqual(sms.trim_pick(msgs, 7), [])            # pod hranicí
+        self.assertEqual(sms.autodelete_pick(msgs, [msgs[0]], 7), [])
+
+    def test_preview(self):
+        self.assertEqual(sms.preview("a  b\nc"), "a b c")
+        long = sms.preview("x" * 200)
+        self.assertEqual(len(long), 120)
+        self.assertTrue(long.endswith("…"))
+        self.assertEqual(sms.preview("krátký"), "krátký")
+
+
+if __name__ == "__main__":
+    unittest.main()

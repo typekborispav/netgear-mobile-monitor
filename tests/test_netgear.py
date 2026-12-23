@@ -2,6 +2,9 @@
 
 import hashlib
 import unittest
+from unittest import mock
+
+import requests
 
 from tests import fixture, reset_config
 
@@ -63,6 +66,48 @@ class RouterIdentityTests(unittest.TestCase):
         self.assertTrue(netgear._router_trusted(self.model))
         reset_config(router_id="0" * 64)
         self.assertFalse(netgear._router_trusted(self.model))
+
+
+class DeleteSmsTests(unittest.TestCase):
+    """Požadavek na smazání SMS – jen tvar požadavku, bez sítě."""
+
+    def setUp(self):
+        self._saved = (netgear.session, netgear.sec_token)
+        netgear.session = mock.Mock()
+        netgear.sec_token = "tok"
+        self.addCleanup(self._restore)
+
+    def _restore(self):
+        netgear.session, netgear.sec_token = self._saved
+
+    def reply(self, url, status=200):
+        netgear.session.post.return_value = mock.Mock(status_code=status, url=url)
+
+    def test_delete_sms_posts_raw_form(self):
+        self.reply("http://192.168.1.1/success.json")
+        self.assertTrue(netgear.delete_sms("12"))
+        netgear.session.post.assert_called_once_with(
+            f"{netgear.BASE_URL}/Forms/config",
+            data="token=tok&sms.deleteId=12&err_redirect=%2Ferror.json"
+                 "&ok_redirect=%2Fsuccess.json",
+            headers={"Content-Type": "application/x-www-form-urlencoded",
+                     "X-XSRF-TOKEN": "tok"},
+            timeout=15)
+
+    def test_delete_sms_error_redirect(self):
+        self.reply("http://192.168.1.1/error.json")
+        self.assertFalse(netgear.delete_sms("12"))
+        self.reply("http://192.168.1.1/success.json", status=500)
+        self.assertFalse(netgear.delete_sms("12"))
+
+    def test_delete_sms_without_token(self):
+        netgear.sec_token = None
+        self.assertFalse(netgear.delete_sms("12"))
+        netgear.session.post.assert_not_called()
+
+    def test_delete_sms_network_error(self):
+        netgear.session.post.side_effect = requests.ConnectionError("x")
+        self.assertFalse(netgear.delete_sms("12"))
 
 
 if __name__ == "__main__":

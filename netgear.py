@@ -229,6 +229,34 @@ def send_sms(receiver, text):
     return False
 
 
+def delete_sms(msg_id):
+    """Smaže jednu SMS v routeru podle `id` (pole podle knihovny eternalegypt).
+
+    Posílá se stejně jako přihlášení: surový urlencoded řetězec + token
+    v hlavičce. Router přesměruje na success.json / error.json. True = router
+    požadavek přijal; jestli zpráva opravdu zmizela, ověří volající novým
+    čtením. Vyžaduje přihlášení (sec_token).
+    """
+    if not sec_token:
+        return False
+    payload = (
+        f"token={sec_token}"
+        f"&sms.deleteId={form_value(msg_id)}"
+        f"&err_redirect=%2Ferror.json"
+        f"&ok_redirect=%2Fsuccess.json"
+    )
+    headers = {
+        "Content-Type": "application/x-www-form-urlencoded",
+        "X-XSRF-TOKEN": sec_token,
+    }
+    try:
+        res = session.post(f"{BASE_URL}/Forms/config", data=payload, headers=headers,
+                           timeout=15)
+    except requests.RequestException:
+        return False
+    return res.status_code == 200 and not str(res.url or "").endswith("/error.json")
+
+
 def read_sms():
     """Vypíše přijaté SMS uložené v routeru (model.json -> sms.msgs)."""
     data = get_model()
