@@ -47,11 +47,13 @@ class SignedTextTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("pwsh"), "chybí PowerShell 7")
     def test_signed_text_matches_release_script(self):
         script = os.path.join(ROOT, "tools", "release-common.ps1")
+        # Bajty, ne text=True: to by převedlo \r\n na \n a CR v podepsaném
+        # textu (např. z CRLF here-stringu) by test přehlédl.
         out = subprocess.run(
             ["pwsh", "-NoProfile", "-Command",
              f". '{script}'; [Console]::Out.Write((Get-SignedText '2.5.1' 'X.exe' 'ABCDEF'))"],
-            capture_output=True, text=True, check=True).stdout
-        self.assertEqual(out, updater.signed_text("2.5.1", "X.exe", "ABCDEF"))
+            capture_output=True, check=True).stdout
+        self.assertEqual(out.decode("utf-8"), updater.signed_text("2.5.1", "X.exe", "ABCDEF"))
 
 
 @unittest.skipUnless(sys.platform == "win32", "podpis ověřuje Windows CNG")
