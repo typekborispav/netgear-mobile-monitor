@@ -32,6 +32,7 @@ class FakeRouter:
         if self.alerts is not None:
             data["general"]["systemAlertList"] = {
                 "list": [{"type": t} for t in self.alerts] or [{}], "count": len(self.alerts)}
+        data["session"]["userRole"] = "Admin" if self.logged_in else "Guest"
         block = {"ready": True, "unreadMsgs": sum(not x["read"] for x in self.msgs)}
         if self.logged_in:
             block["msgs"] = [dict(x) for x in self.msgs] + [{"id": None}]
@@ -231,7 +232,72 @@ class SmsPollerTests(unittest.TestCase):
         self.assertEqual(self.router.deleted, [])
         self.assertEqual(self.events[-1], ("deleted", "all", 0, 1))
 
+    # ── ztracené přihlášení (restart routeru, vypršelá relace) ──
+    def relogin(self):
+        workers.n.login_to_router.side_effect = lambda: setattr(self.router, "logged_in", True)
+
+    def test_lost_session_relogs(self):
+        tests.reset_config(password="x")
+        self.router = FakeRouter(m(1), logged_in=False)      # signál ano, SMS ne
+        self.relogin()
+        s = self.poll()
+        self.assertEqual(workers.n.login_to_router.call_count, 1)
+        self.assertEqual([x["text"] for x in s["msgs"]], ["zprava 1"])
+
+    def test_relogin_rate_limited(self):
+        tests.reset_config(password="x")
+        self.router = FakeRouter(m(1), logged_in=False)      # přihlášení nepomůže
+        self.poll()
+        self.poll()
+        self.assertEqual(workers.n.login_to_router.call_count, 1)
+        later = workers.time.monotonic() + workers.RELOGIN_S + 1
+        with mock.patch.object(workers.time, "monotonic", return_value=later):
+            self.poll()
+        self.assertEqual(workers.n.login_to_router.call_count, 2)
+
+    def test_no_relogin_bad_password_or_other_router(self):
+        tests.reset_config(password="x")
+        self.router = FakeRouter(m(1), logged_in=False)
+        for err in ("bad_password", "unknown_router"):
+            with mock.patch.object(workers.n, "last_login_error", err):
+                self.p._relogin_at = -1e9
+                self.poll()
+        workers.n.login_to_router.assert_not_called()
+
+    def test_logged_in_no_relogin(self):
+        tests.reset_config(password="x")
+        self.router = FakeRouter(m(1))
+        self.poll()
+        workers.n.login_to_router.assert_not_called()
+
     # ── automatické mazání ──
+    def test_autodelete_no_false_memfull(self):
+        # M3 hlásí plnou paměť už při 11 zprávách; automatika ji hned uvolní,
+        # takže „Paměť je plná, další zprávy nedorazí“ by u každé SMS lhalo.
+        tests.reset_config(sms_limit=10, sms_autodelete=True)
+        self.router = FakeRouter(*[m(i) for i in range(1, 11)], alerts=[])
+        self.poll()
+        self.events.clear()
+        self.router.add(m(11))
+        self.router.alerts = ["SMSmemFull"]
+        self.poll()
+        self.assertEqual(self.kinds(), ["new"])
+        self.router.alerts = []
+        self.poll()
+        self.assertEqual(self.kinds(), ["new"])
+
+    def test_autodelete_failed_then_memfull(self):
+        tests.reset_config(sms_limit=10, sms_autodelete=True)
+        self.router = FakeRouter(*[m(i) for i in range(1, 11)], alerts=[], broken=True)
+        self.poll()
+        self.events.clear()
+        self.router.add(m(11))
+        self.router.alerts = ["SMSmemFull"]
+        self.poll()
+        self.assertEqual(self.kinds(), ["new"])
+        self.poll()                                  # mazání nepomohlo, router hlásí dál
+        self.assertEqual(self.kinds(), ["new", "memfull"])
+
     def test_autodelete_one_per_new(self):
         tests.reset_config(sms_limit=10, sms_autodelete=True)
         self.router = FakeRouter(*[m(i) for i in range(1, 11)])

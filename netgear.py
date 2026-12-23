@@ -98,6 +98,11 @@ def form_value(text):
     return quote(str(text), safe="")
 
 
+def is_admin(data):
+    """True, když je relace s routerem přihlášená (`session.userRole` Admin)."""
+    return str(((data or {}).get("session") or {}).get("userRole", "")).lower() == "admin"
+
+
 def login_to_router():
     """Přihlásí se do routeru a uloží secToken do globální session."""
     global sec_token, last_login_error
@@ -148,9 +153,9 @@ def login_to_router():
         # Správné heslo povýší session na Admin (stejná kontrola jako
         # test_connection v tray.py).
         check = get_model()
-        role = str(((check or {}).get("session") or {}).get("userRole", "")).lower()
-        if role != "admin":
+        if not is_admin(check):
             last_login_error = "bad_password"
+            role = ((check or {}).get("session") or {}).get("userRole")
             print(f"❌ Přihlášení selhalo – heslo nesedí (role: {role or '—'}).")
             return False
 

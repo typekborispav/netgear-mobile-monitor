@@ -73,7 +73,9 @@ Po přihlášení `model.json` → `sms`:
 - **Paměť na SMS je plná při 12 zprávách** (webové rozhraní: „SMS Memory Full –
   Please delete some messages to receive new ones“). Router to hlásí v
   `general.systemAlertList.list[].type` (webové rozhraní vykresluje položku
-  `SMSmemFull`); při 10 a 11 zprávách je seznam prázdný. Přesný tvar položky
+  `SMSmemFull`); při 10 a 11 zprávách je seznam prázdný. **Později týž den
+  router hlásil plnou paměť už při 11 zprávách** (při 10 ne) – hranice routeru
+  není pevná, proto automatika v kole, kdy maže, „plnou paměť“ neohlašuje. Přesný tvar položky
   při plné paměti zatím neviděn.
 - Zprávy, které nedošly kvůli plné paměti, operátor drží a doručuje se zpožděním
   (desítky minut) a mimo pořadí.

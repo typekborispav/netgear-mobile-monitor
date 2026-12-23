@@ -24,8 +24,9 @@ from datetime import datetime, timezone
 
 import config
 
-# Paměť na SMS je na M3 plná při 12 zprávách (ověřeno 23. 12. 2026) → výchozí
-# hranice 10 nechá 2 volná místa. Vyšší hodnoty pro routery s větší pamětí.
+# M3 (ověřeno 23. 12. 2026) uložil nejvýš 12 zpráv a plnou paměť hlásil při 12,
+# později už při 11 → výchozí hranice 10 upozorní dřív, než se paměť zaplní.
+# Vyšší hodnoty pro routery s větší pamětí.
 LIMITS = (5, 8, 10, 15, 20, 30, 50)
 DEFAULT_LIMIT = 10
 # Modely, na kterých je mazání ověřené (aplikace je veřejná, mazání nevratné;
@@ -329,7 +330,9 @@ def _from_iso(v):
 class Archive:
     """Kopie zpráv v `config.data_dir()/sms_archive.dat` (celý soubor
     zapečetěný `config.seal`), aby se smazáním z routeru nic neztratilo.
-    Nečitelný soubor = prázdný archiv. Bezpečné z více vláken."""
+    Soubor, který nejde rozšifrovat, se odloží jako `.bad` a začne se znovu;
+    přechodná chyba čtení (soubor zamčený) archiv nepřepíše – zkusí se příště.
+    Bezpečné z více vláken."""
 
     def __init__(self, path=None):
         self._path = path
@@ -343,14 +346,24 @@ class Archive:
         return self._path
 
     def _read(self):
+        """Zprávy z archivu; None = teď nečitelný (nic nepřepisovat)."""
         try:
             with open(self.path, "rb") as f:
-                raw = config.unseal(f.read(), _ARCHIVE_ENTROPY)
-            data = json.loads(raw.decode("utf-8"))
-        except (OSError, AttributeError, ValueError):
+                blob = f.read()
+        except FileNotFoundError:
             return []
+        except OSError:
+            return None
+        try:
+            data = json.loads(config.unseal(blob, _ARCHIVE_ENTROPY).decode("utf-8"))
+        except (AttributeError, ValueError):
+            data = None
         if not (isinstance(data, dict) and data.get("v") == 1
                 and isinstance(data.get("msgs"), list)):
+            try:                            # jiný účet / poškozený: nepřepsat, odložit
+                os.replace(self.path, self.path + ".bad")
+            except OSError:
+                return None
             return []
         items = []
         for m in data["msgs"]:
@@ -363,13 +376,15 @@ class Archive:
 
     def _load(self):
         if self._items is None:
-            self._items = self._read()
+            self._items = self._read()      # None zůstane: příště se čte znovu
         return self._items
 
     def add(self, msgs):
         """Uloží zprávy, které v archivu ještě nejsou. True = něco přibylo."""
         with self._lock:
             items = self._load()
+            if items is None:
+                return False
             have = {m["fp"] for m in items}
             new = [{"fp": m["fp"], "sender": m.get("sender") or "", "text": m.get("text") or "",
                     "time": m.get("time") or "", "ts": _iso(m.get("ts"))}
@@ -391,7 +406,8 @@ class Archive:
         """Archivované zprávy, které už v routeru nejsou (nejnovější první)."""
         with self._lock:
             there = {m["fp"] for m in msgs}
-            out = [dict(m, ts=_from_iso(m["ts"])) for m in self._load() if m["fp"] not in there]
+            out = [dict(m, ts=_from_iso(m["ts"])) for m in self._load() or []
+                   if m["fp"] not in there]
         out.sort(key=lambda m: m["ts"] or datetime.min, reverse=True)
         return out
 
@@ -399,7 +415,7 @@ class Archive:
         """Smaže archiv (soubor i paměť)."""
         with self._lock:
             self._items = []
-            for p in (self.path, self.path + ".tmp"):
+            for p in (self.path, self.path + ".tmp", self.path + ".bad"):
                 try:
                     os.remove(p)
                 except FileNotFoundError:

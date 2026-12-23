@@ -153,6 +153,7 @@ class Controller:
         self.poller.batteryAlert.connect(self._on_battery_alert)
         self.poller.smsAlert.connect(self._on_sms_alert)
         self.poller.smsDeleted.connect(self._on_sms_deleted)
+        app.focusWindowChanged.connect(self._on_focus_window)
         self.speed.started.connect(self._on_speed_changed)
         self.speed.finished.connect(self._on_speed_finished)
         self.speed.failed.connect(self._on_speed_failed)
@@ -275,6 +276,12 @@ class Controller:
         if name == "messages":
             self._sync_messages(self.poller.snapshot)
 
+    def _on_focus_window(self, _window):
+        """Uživatel přepnul do hlavního okna (bylo za jiným oknem): stránka, na
+        které zůstalo, se teď opravdu ukazuje."""
+        if self.win is not None and self.win.isActiveWindow():
+            self._on_page_shown(self.win.current_page())
+
     def _ask(self, title, text):
         """Dotaz s tlačítky Smazat / Zrušit nad hlavním oknem."""
         box = MessageBox(title, text, self._ensure_window())
@@ -305,13 +312,16 @@ class Controller:
 
     def _sync_messages(self, snap):
         """Stránka Zprávy + odznak v bočním panelu. Když uživatel stránku právě
-        vidí, zprávy jsou viděné (a v routeru se označí jako přečtené)."""
+        vidí, zprávy jsou viděné (a v routeru se označí jako přečtené). Okno za
+        jiným oknem se nepočítá (isVisible je i tak True) – dožene to přepnutí
+        do okna (`_on_focus_window`)."""
         w = self.win
         if w is None:
             return
         info = snap.get("sms")
         w.messages.update_state(snap)
-        looking = w.isVisible() and not w.isMinimized() and w.current_page() == "messages"
+        looking = (w.isVisible() and not w.isMinimized() and w.isActiveWindow()
+                   and w.current_page() == "messages")
         if looking and info and info.get("msgs") is not None:
             shown = w.messages.fps()
             self.poller.sms_watch.mark_seen(shown)

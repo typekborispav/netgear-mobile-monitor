@@ -38,7 +38,7 @@ DEFAULTS = {
     "metered_owned": "",        # SSID, které na měřené přepnula aplikace (vrátí ho)
     "pending_update": None,     # {"from", "to"} – spuštěný instalátor; po startu se ohlásí výsledek
     "router_id": "",            # otisk SIM routeru (hash ICCID) – heslo se posílá jen „svému“ routeru
-    "sms_limit": 10,            # hranice počtu SMS v routeru (paměť M3 je plná při 12)
+    "sms_limit": 10,            # hranice počtu SMS v routeru (paměť M3 plná při 11–12)
     "sms_autodelete": False,    # nad hranicí mazat nejstarší SMS (po jedné za každou novou)
     "sms_archive": False,       # zašifrovaná kopie SMS v počítači
 }

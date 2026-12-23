@@ -26,6 +26,7 @@ import usage
 
 HISTORY_LEN = 120                           # vzorků RSRP/SINR pro graf
 DELETE_PAUSE_S = 1.0                        # pauza mezi požadavky na SMS (mazání, přečtení)
+RELOGIN_S = 60                              # ztracené přihlášení: nový pokus nejdřív za tolik s
 
 
 class Poller(QObject):
@@ -55,6 +56,7 @@ class Poller(QObject):
         self._wipe_req = False
         self._read_tried = set()            # otisky, které už router dostal k označení
         self._memfull = None                # poslední hlášení routeru „paměť SMS plná“
+        self._relogin_at = float("-inf")    # poslední pokus o nové přihlášení (monotonic)
         self.history = deque(maxlen=HISTORY_LEN)   # (čas, rsrp, sinr)
         self.snapshot = {"ok": False, "sig": None, "data": None, "ts": None,
                          "err": None, "bts": ("none", ""), "starting": True}
@@ -119,7 +121,7 @@ class Poller(QObject):
         try:
             data = n.get_model()
             sig = n.collect_signal(data) if data else None
-            if sig is None and config.get("password"):   # session vypršela?
+            if config.get("password") and (sig is None or self._session_lost(data)):
                 n.login_to_router()
                 data = n.get_model()
                 sig = n.collect_signal(data) if data else None
@@ -163,15 +165,25 @@ class Poller(QObject):
             self._delete_sms(sms_auto, "auto")
             self.poll_now()
 
+    def _session_lost(self, data):
+        """Router odpovídá, ale bez přihlášení (restart routeru, vypršelá relace):
+        signál jde, SMS a počítadla dat ne. Nový pokus nejvýš jednou za RELOGIN_S;
+        ne při špatném heslu (router by mohl zamknout) ani u cizího routeru."""
+        if not data or n.is_admin(data):
+            return False
+        if n.last_login_error in ("bad_password", "unknown_router"):
+            return False
+        now = time.monotonic()
+        if now - self._relogin_at < RELOGIN_S:
+            return False
+        self._relogin_at = now
+        return True
+
     # --- SMS ---
     def _check_sms(self, data, info):
         """SMS část snímku + upozornění + otisky k automatickému smazání."""
-        alerts = []
+        alerts, picks = [], []
         full = sms.router_full(data)
-        if full is True and self._memfull is not True:
-            alerts.append(("memfull", None))
-        if full is not None:
-            self._memfull = full
         msgs = sms.parse(data, info.get("model"))
         limit = sms.limit_value(config.get("sms_limit"))
         can_delete = sms.can_delete(info)
@@ -179,20 +191,26 @@ class Poller(QObject):
         out = {"msgs": msgs, "unread": sms.unread(data), "limit": limit,
                "can_delete": can_delete, "can_mark_read": sms.can_mark_read(info),
                "autodelete": auto, "unseen": 0, "archived": []}
-        if msgs is None:                    # bez přihlášení / router nepřipravený
-            return out, alerts, []
-        res = self.sms_watch.update(msgs, n.router_fingerprint(data))
-        if res["first"]:
-            alerts.append(("first", res["first"]))
-        if res["new"]:
-            alerts.append(("new", res["new"]))
-        if self.sms_watch.check_limit(len(msgs), limit, not auto):
-            alerts.append(("full", (len(msgs), limit)))
-        if config.get("sms_archive") and sms.archive_supported():
-            self.sms_archive.add(msgs)
-            out["archived"] = self.sms_archive.only_here(msgs)
-        out["unseen"] = self.sms_watch.unseen(msgs)
-        picks = sms.autodelete_pick(msgs, res["new"], limit) if auto else []
+        if msgs is not None:                # None = bez přihlášení / router nepřipravený
+            res = self.sms_watch.update(msgs, n.router_fingerprint(data))
+            if res["first"]:
+                alerts.append(("first", res["first"]))
+            if res["new"]:
+                alerts.append(("new", res["new"]))
+            if self.sms_watch.check_limit(len(msgs), limit, not auto):
+                alerts.append(("full", (len(msgs), limit)))
+            if config.get("sms_archive") and sms.archive_supported():
+                self.sms_archive.add(msgs)
+                out["archived"] = self.sms_archive.only_here(msgs)
+            out["unseen"] = self.sms_watch.unseen(msgs)
+            picks = sms.autodelete_pick(msgs, res["new"], limit) if auto else []
+        # Plná paměť podle routeru (M3 ji hlásí už při 11 zprávách). Když v tomto
+        # kole maže automatika, místo se hned uvolní a „další zprávy nedorazí“ by
+        # lhalo; když mazání nepomůže, router to nahlásí i příště a pak se upozorní.
+        if full is True and self._memfull is not True and not picks:
+            alerts.insert(0, ("memfull", None))
+        if full is not None:
+            self._memfull = full is True and not picks
         return out, alerts, picks
 
     def _handle_requests(self):

@@ -8,7 +8,8 @@ stránce Zprávy ukáže vymyšlený snímek a uloží obrázky do OUT_DIR:
   messages-login.png       router bez přihlášení
   messages-unverified.png  model, na kterém mazání není ověřené
   settings.png             Nastavení se skupinou Zprávy SMS (automatika viditelná)
-Navíc ověří přepínač archivu: zrušené vypnutí nechá archiv zapnutý, potvrzené
+Navíc ověří, že označení přečtené seznam nepřestaví (výběr textu zůstane, tečka
+zmizí), a přepínač archivu: zrušené vypnutí nechá archiv zapnutý, potvrzené
 ho vypne a vyšle požadavek na smazání. Exit 1, když ne.
 Pak skončí. Automatické testy ho nespouští (otevírá okno).
 """
@@ -29,7 +30,7 @@ import config  # noqa: E402
 assert config.CONFIG_PATH.startswith(TEMP), config.CONFIG_PATH
 
 from PySide6.QtCore import QEventLoop, QTimer  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication, QWidget  # noqa: E402
 
 from gui.main_window import MainWindow  # noqa: E402
 
@@ -80,6 +81,18 @@ def main():
         win.grab().save(path)
         print(path)
 
+    win.messages.update_state(snapshot())
+    wait(200)
+    cards = [win.messages.list_lay.itemAt(i).widget() for i in range(win.messages.list_lay.count())]
+    read = snapshot()
+    read["sms"]["msgs"] = [dict(x, read=True) for x in read["sms"]["msgs"]]
+    win.messages.update_state(read)
+    wait(200)
+    after = [win.messages.list_lay.itemAt(i).widget() for i in range(win.messages.list_lay.count())]
+    dots = [d for c in after for d in c.findChildren(QWidget) if type(d).__name__ == "_Dot"]
+    keep_ok = cards == after and dots and not any(d.isVisibleTo(win) for d in dots)
+    print("přečtení seznam nepřestaví, tečka zmizí:", "OK" if keep_ok else "CHYBA")
+
     s = win.settings
     s.set_sms_delete(True)
     win.show_page("settings")
@@ -100,7 +113,7 @@ def main():
     print("potvrzené vypnutí archivu:", "OK" if off_ok else "CHYBA")
     win.hide()
     app.quit()
-    return 0 if cancel_ok and off_ok else 1
+    return 0 if keep_ok and cancel_ok and off_ok else 1
 
 
 if __name__ == "__main__":

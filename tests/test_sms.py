@@ -318,11 +318,34 @@ class ArchiveTests(unittest.TestCase):
         for secret in ("Kód 1111", "Kód 2222", "+420600000001", "1111"):
             self.assertNotIn(secret.encode("utf-8"), blob)
 
+    def test_archive_transient_read_error_keeps_archive(self):
+        sms.Archive().add(msgs(A))
+        a = sms.Archive()
+        with mock.patch("builtins.open", side_effect=PermissionError("sdílení")):
+            self.assertFalse(a.add(msgs(B)))
+            self.assertEqual(a.only_here([]), [])
+        self.assertTrue(a.add(msgs(B)))
+        got = sms.Archive().only_here([])
+        self.assertEqual([m["text"] for m in got], ["Kód 2222", "Kód 1111"])
+
+    def test_archive_unreadable_moved_aside(self):
+        a = sms.Archive()
+        os.makedirs(os.path.dirname(a.path), exist_ok=True)
+        with open(a.path, "wb") as f:
+            f.write(b"neni to archiv")
+        self.assertTrue(a.add(msgs(A)))
+        with open(a.path + ".bad", "rb") as f:
+            self.assertEqual(f.read(), b"neni to archiv")
+        self.assertEqual([m["text"] for m in sms.Archive().only_here([])], ["Kód 1111"])
+
     def test_archive_wipe(self):
         a = sms.Archive()
         a.add(msgs(A))
+        with open(a.path + ".bad", "wb") as f:     # odložený nečitelný archiv taky
+            f.write(b"stary archiv")
         a.wipe()
         self.assertFalse(os.path.exists(a.path))
+        self.assertFalse(os.path.exists(a.path + ".bad"))
         self.assertEqual(a.only_here([]), [])
         self.assertEqual(sms.Archive().only_here([]), [])
 
@@ -562,6 +585,15 @@ class PageLogicTests(unittest.TestCase):
         i18n._lang = "cs"
         self.addCleanup(setattr, i18n, "_lang", None)
 
+    def test_list_key_ignores_read(self):
+        # Označení přečtených (1–3 s po otevření stránky) nesmí seznam přestavět:
+        # uživatel právě vybírá kód z SMS a výběr by zmizel.
+        from gui import messages as gm
+        unread, read = msgs(B), [dict(x, read=True) for x in msgs(B)]
+        self.assertEqual(gm.list_key(unread, []), gm.list_key(read, []))
+        self.assertNotEqual(gm.list_key(msgs(A, B), []), gm.list_key(msgs(B), []))
+        self.assertNotEqual(gm.list_key(msgs(B), []), gm.list_key(msgs(B), msgs(A)))
+
     def test_view_state(self):
         from gui import messages as gm
         self.assertEqual(gm.view_state(None), "offline")
@@ -587,10 +619,11 @@ class PageLogicTests(unittest.TestCase):
 
 
 class SyncMessagesTests(unittest.TestCase):
-    def fake(self, page="messages", visible=True):
+    def fake(self, page="messages", visible=True, active=True):
         fake = mock.Mock()
         fake.win.isVisible.return_value = visible
         fake.win.isMinimized.return_value = False
+        fake.win.isActiveWindow.return_value = active
         fake.win.current_page.return_value = page
         fake.win.messages.fps.return_value = ["a", "b"]
         return fake
@@ -616,6 +649,30 @@ class SyncMessagesTests(unittest.TestCase):
             gapp.Controller._sync_messages(fake, self.snap())
             fake.win.sidebar.set_badge.assert_called_with("messages", 3)
             fake.poller.sms_watch.mark_seen.assert_not_called()
+
+    def test_window_behind_others_not_seen(self):
+        # Okno na stránce Zprávy, ale za prohlížečem: nová SMS nesmí být viděná
+        # ani přečtená v routeru, odznak zůstane.
+        from gui import app as gapp
+        fake = self.fake(active=False)
+        gapp.Controller._sync_messages(fake, self.snap(read=(False, True)))
+        fake.poller.sms_watch.mark_seen.assert_not_called()
+        fake.poller.request_mark_read.assert_not_called()
+        fake.win.sidebar.set_badge.assert_called_with("messages", 3)
+
+    def test_window_activated_syncs_page(self):
+        from gui import app as gapp
+        fake = mock.Mock()
+        fake.win.isActiveWindow.return_value = True
+        fake.win.current_page.return_value = "messages"
+        gapp.Controller._on_focus_window(fake, object())
+        fake._on_page_shown.assert_called_once_with("messages")
+        fake.reset_mock()
+        fake.win.isActiveWindow.return_value = False      # např. panel u hodin
+        gapp.Controller._on_focus_window(fake, object())
+        fake._on_page_shown.assert_not_called()
+        fake.win = None
+        gapp.Controller._on_focus_window(fake, object())
 
     def test_no_data_badge_zero(self):
         from gui import app as gapp

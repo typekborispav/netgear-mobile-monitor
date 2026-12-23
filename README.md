@@ -36,8 +36,8 @@ Nastavení Windows 11 (Fluent Design, Mica, světlý i tmavý motiv, pevný boč
 - **Upozornění na baterii routeru:** když router jede z baterie a klesne na 20 %
   a 10 %, a když se odpojí nabíječka.
 - **SMS z routeru v aplikaci:** stránka Zprávy, upozornění na každou novou SMS,
-  tlačítko Smazat vše a hlídání paměti (paměť M3 pojme jen 12 zpráv, další pak
-  nedorazí). Volitelně automatické mazání nejstarší zprávy a šifrovaná kopie zpráv
+  tlačítko Smazat vše a hlídání paměti (paměť M3 pojme jen asi 11–12 zpráv,
+  další pak nedorazí). Volitelně automatické mazání nejstarší zprávy a šifrovaná kopie zpráv
   v počítači; obojí je ve výchozím stavu vypnuté. Mazání zatím jen na ověřeném
   modelu (M3). Odesílat SMS firmware routeru nedovolí.
 - **Test rychlosti** na vyžádání (Cloudflare, ~75 MB dat). V roamingu je

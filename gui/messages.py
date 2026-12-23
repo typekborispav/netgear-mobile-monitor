@@ -30,6 +30,13 @@ def view_state(info):
     return "list"
 
 
+def list_key(msgs, archived):
+    """Kdy seznam přestavět: jen při změně zpráv, ne při označení přečtené –
+    to přijde 1–3 s po otevření stránky, kdy uživatel vybírá kód z SMS, a
+    přestavění by výběr zrušilo. Tečky „nepřečtená“ se mění na místě."""
+    return tuple(m["fp"] for m in msgs), tuple(m["fp"] for m in archived)
+
+
 def header_text(info):
     """„3 zprávy v routeru · hranice 10“."""
     return f"{i18n.tn('sms_count', len(info.get('msgs') or []))} · " \
@@ -68,14 +75,18 @@ class _Dot(QWidget):
 
 
 def _message_card(m, parent, only_here=False):
+    """Karta zprávy; u zprávy z routeru vrací i tečku „nepřečtená“ (jinak None)."""
     card = SimpleCardWidget(parent)
     lay = QVBoxLayout(card)
     lay.setContentsMargins(20, 14, 20, 14)
     lay.setSpacing(4)
     top = QHBoxLayout()
     top.setSpacing(8)
-    if not m.get("read", True) and not only_here:
-        top.addWidget(_Dot(card), 0, Qt.AlignVCenter)
+    dot = None
+    if not only_here:
+        dot = _Dot(card)
+        dot.setVisible(not m.get("read", True))
+        top.addWidget(dot, 0, Qt.AlignVCenter)
     sender = _plain(StrongBodyLabel(str(m.get("sender") or ""), card))
     sender.setTextInteractionFlags(Qt.TextSelectableByMouse)
     top.addWidget(sender)
@@ -88,7 +99,7 @@ def _message_card(m, parent, only_here=False):
     text.setTextInteractionFlags(Qt.TextSelectableByMouse)
     text.setCursor(Qt.IBeamCursor)
     lay.addWidget(text)
-    return card
+    return card, dot
 
 
 class MessagesPage(_Page):
@@ -98,6 +109,7 @@ class MessagesPage(_Page):
         super().__init__("messages", t("nav_messages"), parent)
         self._info = None
         self._key = None
+        self._dots = {}                     # otisk → tečka „nepřečtená“
         self._shown = []
         self._deleting = False
 
@@ -157,11 +169,14 @@ class MessagesPage(_Page):
             self.message.setText(t("sms_empty"))
         self.message.setVisible(state != "list")
         self._shown = [m["fp"] for m in msgs] if listed else []
-        key = (tuple((m["fp"], bool(m.get("read"))) for m in msgs) if listed else None,
-               tuple(m["fp"] for m in archived) if listed else None)
+        key = list_key(msgs, archived) if listed else None
         if key != self._key:
             self._key = key
             self._rebuild(msgs if listed else [], archived if listed else [])
+        for m in msgs if listed else []:
+            dot = self._dots.get(m["fp"])
+            if dot is not None:
+                dot.setVisible(not m.get("read", True))
         self._update_button()
 
     def set_deleting(self, on):
@@ -178,10 +193,12 @@ class MessagesPage(_Page):
             w = self.list_lay.takeAt(0).widget()
             if w is not None:
                 w.deleteLater()
+        self._dots = {}
         for m in msgs:
-            self.list_lay.addWidget(_message_card(m, self.list_box))
+            card, self._dots[m["fp"]] = _message_card(m, self.list_box)
+            self.list_lay.addWidget(card)
         for m in archived:
-            self.list_lay.addWidget(_message_card(m, self.list_box, only_here=True))
+            self.list_lay.addWidget(_message_card(m, self.list_box, only_here=True)[0])
 
     def _update_button(self):
         info = self._info or {}
