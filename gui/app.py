@@ -151,6 +151,8 @@ class Controller:
         self.poller.roamingChanged.connect(self._on_roaming)
         self.poller.usageAlert.connect(self._on_usage_alert)
         self.poller.batteryAlert.connect(self._on_battery_alert)
+        self.poller.smsAlert.connect(self._on_sms_alert)
+        self.poller.smsDeleted.connect(self._on_sms_deleted)
         self.speed.started.connect(self._on_speed_changed)
         self.speed.finished.connect(self._on_speed_finished)
         self.speed.failed.connect(self._on_speed_failed)
@@ -460,6 +462,54 @@ class Controller:
             self.toast(t("batt_low_title", pct), t("batt_low_text"),
                        icon=QSystemTrayIcon.Critical if level <= 10 else QSystemTrayIcon.Warning,
                        ms=15000)
+
+    def _on_sms_alert(self, kind, payload):
+        """Nové SMS / první spuštění / plnící se a plná paměť. Klik = Zprávy."""
+        import sms
+        open_messages = lambda: self.show_window("messages")   # noqa: E731
+        tray = QSystemTrayIcon
+        if kind == "first":
+            self.toast(i18n.tn("sms_first", payload), t("sms_first_text"),
+                       on_click=open_messages, ms=10000)
+        elif kind == "new" and payload:
+            if len(payload) == 1:
+                title, text = t("sms_new_one", payload[0]["sender"]), sms.preview(payload[0]["text"])
+            else:
+                title = i18n.tn("sms_new_many", len(payload))
+                text = t("sms_new_latest", payload[0]["sender"])
+            self.toast(title, text, on_click=open_messages, ms=10000)
+        elif kind == "full":
+            self.toast(t("sms_full_title"), t("sms_full_text", payload[0]),
+                       on_click=open_messages, icon=tray.Warning, ms=15000)
+        elif kind == "memfull":
+            self.toast(t("sms_memfull_title"), t("sms_memfull_text"),
+                       on_click=open_messages, icon=tray.Critical, ms=15000)
+
+    def _on_sms_deleted(self, reason, deleted, remaining):
+        """Výsledek mazání z vlákna polleru. Automatika hlásí jen neúspěch."""
+        if self.win is not None:
+            page = getattr(self.win, "messages", None)
+            if page is not None:
+                page.set_deleting(False)
+        tray = QSystemTrayIcon
+        if reason == "auto":
+            if remaining:
+                self.toast(t("sms_del_title"), t("sms_auto_failed"),
+                           on_click=lambda: self.show_window("messages"),
+                           icon=tray.Warning, ms=10000)
+            return
+        if not remaining:
+            level, text = "success", i18n.tn("sms_del_done", deleted)
+        elif deleted:
+            level, text = "warning", t("sms_del_partial", deleted, remaining)
+        else:
+            level, text = "error", t("sms_del_failed")
+        if self.win is not None and self.win.isVisible():
+            self._info_bar(level, t("sms_del_title"), text)
+        else:
+            icon = tray.Information if level == "success" else tray.Warning
+            self.toast(t("sms_del_title"), text,
+                       on_click=lambda: self.show_window("messages"), icon=icon, ms=8000)
 
     def _on_update_failed(self, err, manual):
         if self.win is not None:

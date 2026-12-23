@@ -9,6 +9,7 @@ from unittest import mock
 import tests  # noqa: F401  (přesměrování APPDATA před importem config)
 
 import config  # noqa: E402
+import i18n  # noqa: E402
 import sms  # noqa: E402
 
 
@@ -350,6 +351,125 @@ class ArchiveTests(unittest.TestCase):
             with open(a.path, "wb") as f:
                 f.write(config.seal(json.dumps(bad).encode("utf-8"), sms._ARCHIVE_ENTROPY))
             self.assertEqual(sms.Archive().only_here([]), [], bad)
+
+
+SMS_KEYS = """nav_messages sms_first_1 sms_first_2 sms_first_5 sms_first_text sms_new_one
+sms_new_many_2 sms_new_many_5 sms_new_latest sms_full_title sms_full_text sms_memfull_title
+sms_memfull_text sms_auto_failed sms_del_title sms_del_done_1 sms_del_done_2 sms_del_done_5
+sms_del_partial sms_del_failed sms_count_1 sms_count_2 sms_count_5 sms_limit_note
+btn_delete_all btn_delete sms_not_verified sms_del_confirm sms_del_archive_note sms_need_login
+sms_unread_router sms_empty sms_only_here grp_sms set_sms_limit set_sms_limit_desc set_sms_auto
+set_sms_auto_desc set_sms_archive set_sms_archive_desc sms_archive_off_title
+sms_archive_off_text sms_trim_title sms_trim_text""".split()
+
+
+class TextTests(unittest.TestCase):
+    def setUp(self):
+        tests.reset_config()
+        self.addCleanup(setattr, i18n, "_lang", None)
+
+    def test_plural_cs(self):
+        i18n._lang = "cs"
+        self.assertEqual(i18n.tn("sms_new_many", 2), "2 nové SMS")
+        self.assertEqual(i18n.tn("sms_new_many", 5), "5 nových SMS")
+        self.assertEqual(i18n.tn("sms_first", 1), "V routeru je 1 nepřečtená SMS")
+        self.assertEqual(i18n.tn("sms_first", 3), "V routeru jsou 3 nepřečtené SMS")
+        self.assertEqual(i18n.tn("sms_first", 12), "V routeru je 12 nepřečtených SMS")
+        self.assertEqual(i18n.tn("sms_count", 0), "0 zpráv v routeru")
+        self.assertEqual(i18n.tn("sms_count", 1), "1 zpráva v routeru")
+        self.assertEqual(i18n.tn("sms_count", 3), "3 zprávy v routeru")
+
+    def test_plural_en(self):
+        i18n._lang = "en"
+        self.assertEqual(i18n.tn("sms_count", 1), "1 message in the router")
+        self.assertEqual(i18n.tn("sms_count", 2), "2 messages in the router")
+        self.assertEqual(i18n.tn("sms_new_many", 3), "3 new text messages")
+
+    def test_tn_extra_args(self):
+        i18n._lang = "cs"
+        self.assertEqual(i18n.tn("sms_del_done", 2), "Smazány 2 zprávy.")
+
+    def test_keys_in_both_languages(self):
+        for key in SMS_KEYS:
+            self.assertTrue(key in i18n.STRINGS["cs"], f"cs: {key}")
+            if not key.endswith("_2"):
+                self.assertTrue(key in i18n.STRINGS["en"], f"en: {key}")
+
+
+def sms_msg(sender, text, i=1):
+    return sms.parse(model(raw(i, text, sender=sender)), "MH3150")[0]
+
+
+class ControllerTests(unittest.TestCase):
+    def setUp(self):
+        tests.reset_config()
+        i18n._lang = "cs"
+        self.addCleanup(setattr, i18n, "_lang", None)
+
+    def test_sms_toasts(self):
+        from PySide6.QtWidgets import QSystemTrayIcon as Tray
+        from gui import app as gapp
+        fake = mock.Mock()
+        m1 = sms_msg("+420600000001", "Kód 1234 pro přihlášení")
+        m2 = sms_msg("+420600000002", "Jiná zpráva", 2)
+        for kind, payload in (("first", 12), ("new", [m1]), ("new", [m2, m1]),
+                              ("full", (20, 20)), ("memfull", None)):
+            gapp.Controller._on_sms_alert(fake, kind, payload)
+        calls = fake.toast.call_args_list
+        self.assertEqual([c.args for c in calls], [
+            ("V routeru je 12 nepřečtených SMS", "Otevřete stránku Zprávy v aplikaci."),
+            ("SMS od +420600000001", "Kód 1234 pro přihlášení"),
+            ("2 nové SMS", "Nejnovější od +420600000002."),
+            ("Paměť na SMS se plní", "V routeru je 20 zpráv. Nové zprávy nemusí dorazit."),
+            ("Paměť na SMS je plná", "Nové zprávy nedorazí, dokud některé nesmažete."),
+        ])
+        self.assertEqual(calls[3].kwargs["icon"], Tray.Warning)
+        self.assertEqual(calls[4].kwargs["icon"], Tray.Critical)
+        for c in calls:
+            fake.show_window.reset_mock()
+            c.kwargs["on_click"]()
+            fake.show_window.assert_called_once_with("messages")
+
+    def test_sms_new_long_text_is_preview(self):
+        from gui import app as gapp
+        fake = mock.Mock()
+        gapp.Controller._on_sms_alert(fake, "new", [sms_msg("+420600000001", "x" * 300)])
+        self.assertEqual(len(fake.toast.call_args.args[1]), 120)
+
+    def test_sms_delete_results(self):
+        from PySide6.QtWidgets import QSystemTrayIcon as Tray
+        from gui import app as gapp
+        fake = mock.Mock()
+        fake.win.isVisible.return_value = True
+        on = gapp.Controller._on_sms_deleted
+        on(fake, "all", 2, 0)
+        fake._info_bar.assert_called_with("success", "Smazání SMS", "Smazány 2 zprávy.")
+        on(fake, "all", 1, 2)
+        fake._info_bar.assert_called_with(
+            "warning", "Smazání SMS",
+            "Část zpráv se nepodařilo smazat (smazané: 1, zbývající: 2).")
+        on(fake, "trim", 0, 2)
+        fake._info_bar.assert_called_with("error", "Smazání SMS", "Zprávy se nepodařilo smazat.")
+        fake.win.messages.set_deleting.assert_called_with(False)
+        fake._info_bar.reset_mock()
+        on(fake, "auto", 1, 0)
+        fake._info_bar.assert_not_called()
+        fake.toast.assert_not_called()
+        on(fake, "auto", 0, 1)
+        fake.toast.assert_called_once()
+        self.assertEqual(fake.toast.call_args.args[1],
+                         "Nejstarší zprávu se z routeru nepodařilo smazat.")
+        self.assertEqual(fake.toast.call_args.kwargs["icon"], Tray.Warning)
+        fake.toast.reset_mock()
+        fake.win = None
+        on(fake, "all", 2, 0)
+        fake.toast.assert_called_once()
+        self.assertEqual(fake.toast.call_args.args[:2], ("Smazání SMS", "Smazány 2 zprávy."))
+        fake.win = mock.Mock()
+        fake.win.isVisible.return_value = False
+        fake.toast.reset_mock()
+        on(fake, "all", 2, 0)
+        fake.toast.assert_called_once()
 
 
 if __name__ == "__main__":
