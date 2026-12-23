@@ -61,6 +61,12 @@ class BatteryWatchTests(unittest.TestCase):
         self.seq((power(15, "battery"), [("low", 20, 15)]))
         self.assertEqual(battery.BatteryWatch().check(power(15, "USB")), [])
 
+    def test_unknown_source_keeps_state(self):
+        # Prázdný / neznámý zdroj není „napájeno“: nesmí vynulovat úrovně
+        # ani po dalším čtení z baterie vyvolat falešné „odpojeno“.
+        self.seq((power(15), [("low", 20, 15)]), (power(15, ""), []),
+                 (power(15, "N/A"), []), (power(14), []))
+
     def test_missing_data_keeps_state(self):
         self.seq((power(19), [("low", 20, 19)]), (None, []), ({}, []),
                  (power("N/A"), []), (power(19), []))

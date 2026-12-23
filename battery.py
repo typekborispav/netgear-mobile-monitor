@@ -15,6 +15,8 @@ Router (`power`): `battChargeLevel` (%), `battChargeSource` („Charger“ /
 """
 
 LEVELS = (20, 10)          # % baterie, kdy upozornit (práh včetně)
+# Zdroj, o kterém nic nevíme – stav se nemění (jiný známý text = napájeno).
+UNKNOWN_SOURCES = ("", "n/a", "na", "none", "unknown")
 
 
 def _pct(v):
@@ -38,10 +40,10 @@ class BatteryWatch:
             return []
         pct = _pct(power.get("battChargeLevel"))
         source = power.get("battChargeSource")
-        if pct is None or not isinstance(source, str):
+        source = source.strip().lower() if isinstance(source, str) else ""
+        if pct is None or source in UNKNOWN_SOURCES:
             return []
-        on_battery = (source.strip().lower() == "battery"
-                      and power.get("charging") is not True)
+        on_battery = source == "battery" and power.get("charging") is not True
         if not on_battery:
             self._powered = True
             self._alerted.clear()
